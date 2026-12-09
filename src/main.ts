@@ -1,6 +1,6 @@
 import './styles.css';
 import { runAsync, type AsyncState } from './async-state';
-import { countByStatus, selectTickets, type TicketFilters } from './queries';
+import { countBySpecialist, countByStatus, selectTickets, type TicketFilters } from './queries';
 import { LocalTicketSource, storageKey } from './source';
 import { preparePhoto, renderSpecialists } from './specialist-views';
 import {
@@ -12,7 +12,7 @@ import {
   categoryLabels, isPriority, isStatus, limits, priorityLabels, TicketRegister,
   ticketNumber, TicketValidationError, validateDraft, type Ticket,
 } from './tickets';
-import { element, fillOptions, fillSpecialistOptions, renderDetails, renderRows } from './views';
+import { element, fillOptions, fillSpecialistOptions, refreshDetails, renderDetails, renderRows } from './views';
 
 function requiredElement<T extends Element>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -163,7 +163,7 @@ function renderPage(): void {
   if (!journalPanel.hidden && journal.status === 'loading') {
     loadFeedback.append(element('p', 'Загружаем обращения…', 'loading'));
   }
-  if (page !== 'staff' && journal.status === 'error') {
+  if (journal.status === 'error') {
     const retry = element('button', 'Повторить загрузку', 'button secondary');
     retry.type = 'button';
     retry.addEventListener('click', () => void loadJournal());
@@ -173,7 +173,8 @@ function renderPage(): void {
   if (directoryPanel.hidden) {
     renderJournal();
   } else {
-    renderSpecialists(specialistCards, staffData.active, page === 'staff', canSubmit);
+    const workload = journal.status === 'success' ? countBySpecialist(journal.data) : undefined;
+    renderSpecialists(specialistCards, staffData.active, page === 'staff', workload);
     if (staffData.active.length === 0 && !directoryMessage.textContent) {
       specialistCards.append(element('p', 'В каталоге пока нет специалистов.'));
     }
@@ -321,18 +322,30 @@ function confirmRemoval(target: Removal, summary: string): void {
   deleteDialog.showModal();
 }
 
-function showDetails(ticket: Ticket): void {
+function showDetails(ticket: Ticket, focusHeading = true): void {
   openTicketId = ticket.id;
   detailNumber.textContent = ticketNumber(ticket.id);
   detailTitle.textContent = ticket.title;
-  function update(form: HTMLFormElement, change: (register: TicketRegister) => Ticket, feedback: string): void {
+  const isStaff = page === 'support';
+  function update(form: HTMLFormElement, change: (register: TicketRegister) => Ticket, feedback: string, returnToReply = false): void {
     void saveTicket(form, change, (updated) => {
       if (!detailDialog.open) return;
-      showDetails(updated);
+      showDetails(updated, !returnToReply);
+      if (returnToReply) detailContent.querySelector<HTMLTextAreaElement>('textarea[name="reply"]')?.focus({ preventScroll: true });
       detailNotice.textContent = feedback;
     });
   }
-  renderDetails(detailContent, ticket, staffData, page === 'support' ? {
+  renderDetails(detailContent, ticket, staffData, {
+    role: isStaff ? 'support' : 'requester',
+    submit: (form, message) => {
+      update(form, (register) => {
+        if (!isStaff) return register.requesterReply(ticket.id, message);
+        const active = register.get(ticket.id);
+        const author = staffData.active.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
+        return register.reply(ticket.id, message, author);
+      }, 'Ответ отправлен.', true);
+    },
+  }, isStaff ? {
     changePriority: (form, priority) => {
       if (isPriority(priority)) update(form, (register) => register.changePriority(ticket.id, priority), 'Приоритет сохранён.');
     },
@@ -350,17 +363,10 @@ function showDetails(ticket: Ticket): void {
         return register.assign(ticket.id, specialistId);
       }, 'Специалист назначен.');
     },
-    reply: (form, message) => {
-      update(form, (register) => {
-        const active = register.get(ticket.id);
-        const author = staffData.active.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
-        return register.reply(ticket.id, message, author);
-      }, 'Ответ отправлен заявителю.');
-    },
     remove: () => confirmRemoval({ kind: 'ticket', id: ticket.id }, `${ticketNumber(ticket.id)} · ${ticket.title}`),
   } : undefined);
   if (!detailDialog.open) detailDialog.showModal();
-  detailTitle.focus();
+  if (focusHeading) detailTitle.focus();
 }
 
 function openCreate(trigger: HTMLButtonElement, specialistId?: number): void {
@@ -537,9 +543,9 @@ window.addEventListener('storage', (event) => {
   if (event.key === specialistStorageKey) {
     readDirectory();
     renderPage();
-    if (page === 'my-tickets' && detailDialog.open) {
+    if (detailDialog.open) {
       const ticket = ticketsForPage().find(({ id }) => id === openTicketId);
-      if (ticket) renderDetails(detailContent, ticket, staffData);
+      if (ticket) refreshDetails(detailContent, ticket, staffData, page === 'my-tickets');
     }
   }
   if (event.key === storageKey && journal.status === 'success') {
@@ -557,8 +563,8 @@ window.addEventListener('storage', (event) => {
           deleteDialog.close();
           detailDialog.close();
           notice.textContent = 'Открытая заявка удалена в другой вкладке.';
-        } else if (page === 'my-tickets') {
-          renderDetails(detailContent, updated, staffData);
+        } else {
+          refreshDetails(detailContent, updated, staffData, page === 'my-tickets');
         }
       }
     } catch (error) {

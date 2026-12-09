@@ -3,10 +3,16 @@ import networkPhoto from './assets/specialist-network.webp';
 import hardwarePhoto from './assets/server-room.webp';
 import { SpecialistValidationError, type Specialist } from './specialists';
 import { element } from './views';
+import type { SpecialistWorkload } from './queries';
 
 const photoUrls = { access: accessPhoto, network: networkPhoto, hardware: hardwarePhoto };
 
-export function renderSpecialists(container: HTMLElement, specialists: readonly Specialist[], isStaff: boolean, canSubmit: boolean): void {
+export function renderSpecialists(
+  container: HTMLElement,
+  specialists: readonly Specialist[],
+  isStaff: boolean,
+  workload?: ReadonlyMap<number, SpecialistWorkload>,
+): void {
   container.replaceChildren();
   for (const specialist of specialists) {
     const { photo, name, specialty, description } = specialist;
@@ -21,7 +27,7 @@ export function renderSpecialists(container: HTMLElement, specialists: readonly 
     button.type = 'button';
     button.dataset.specialist = String(specialist.id);
     button.setAttribute('aria-label', `${isStaff ? 'Редактировать карточку' : 'Выбрать специалиста'}: ${name}`);
-    button.disabled = !isStaff && !canSubmit;
+    button.disabled = !isStaff && !workload;
     const actions = element('div', undefined, 'specialist-actions');
     actions.append(button);
     if (isStaff) {
@@ -32,7 +38,12 @@ export function renderSpecialists(container: HTMLElement, specialists: readonly 
       remove.setAttribute('aria-label', `Удалить карточку: ${name}`);
       actions.append(remove);
     }
-    content.append(element('p', specialty, 'specialist-role'), element('h2', name), element('p', description, 'specialist-description'), actions);
+    const counts = workload?.get(specialist.id);
+    const load = workload ? `Активных заявок — ${counts?.active ?? 0} · Всего — ${counts?.total ?? 0}` : 'Загруженность —';
+    content.append(
+      element('p', specialty, 'specialist-role'), element('h2', name), element('p', description, 'specialist-description'),
+      element('p', load, 'specialist-workload'), actions,
+    );
     card.append(image, content);
     container.append(card);
   }

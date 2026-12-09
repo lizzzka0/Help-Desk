@@ -92,6 +92,7 @@ h1, h2, h3, p, dl, dd, figure { margin: 0; }
 .specialist-content h2 { font: 500 33px/1.1 Georgia, serif; overflow-wrap: anywhere; }
 .specialist-role { color: var(--accent); font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .specialist-description { flex: 1; margin-bottom: 8px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.specialist-workload { width: 100%; padding-top: 7px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .specialist-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button {
@@ -229,6 +230,7 @@ form label :is(input, textarea, select) { font-size: 15px; font-weight: 400; min
 .timeline time { color: var(--muted); font-size: 12px; }
 .timeline p { margin-top: 3px; }
 .timeline .reply-event { background: var(--highlight); margin-block: 4px 9px; padding: 7px 9px; }
+.timeline .requester-reply { background: var(--wash); }
 .timeline .reply-event::before { top: calc(7px + .52em); }
 .reply-form { display: grid; justify-items: start; gap: 5px; }
 .reply-form label { width: 100%; }

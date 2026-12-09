@@ -36,3 +36,20 @@ export function countByStatus(tickets: readonly Ticket[]): Record<Status, number
   for (const ticket of tickets) counts[ticket.status] += 1;
   return counts;
 }
+
+export interface SpecialistWorkload {
+  active: number;
+  total: number;
+}
+
+export function countBySpecialist(tickets: readonly Ticket[]): Map<number, SpecialistWorkload> {
+  const workload = new Map<number, SpecialistWorkload>();
+  for (const { specialistId, status } of tickets) {
+    if (specialistId === undefined) continue;
+    const counts = workload.get(specialistId) ?? { active: 0, total: 0 };
+    counts.total += 1;
+    if (status === 'new' || status === 'in-progress') counts.active += 1;
+    workload.set(specialistId, counts);
+  }
+  return workload;
+}

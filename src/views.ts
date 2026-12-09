@@ -67,6 +67,9 @@ export function renderRows(body: HTMLTableSectionElement, tickets: readonly Tick
     if (!isStaff && ticket.history.some((event) => event.kind === 'reply' || (event.kind === 'status' && event.resolution))) {
       subject.append(element('span', 'Есть ответ поддержки', 'reply-indicator'));
     }
+    if (isStaff && ticket.history.some((event) => event.kind === 'requester-reply')) {
+      subject.append(element('span', 'Есть ответ заявителя', 'reply-indicator'));
+    }
     status.append(badge(ticket.status));
     priority.append(priorityMark(ticket.priority));
     date.className = 'date-cell';
@@ -94,6 +97,7 @@ function eventTitle(event: TicketEvent, directory: SpecialistDirectoryData): str
     case 'priority': return `Приоритет: ${priorityLabels[event.from]} → ${priorityLabels[event.to]}`;
     case 'assignment': return `Назначен специалист: ${specialistName(directory, event.to)}`;
     case 'reply': return `Ответ поддержки · ${event.author}`;
+    case 'requester-reply': return `Ответ заявителя · ${event.author}`;
   }
 }
 
@@ -101,11 +105,15 @@ interface DetailActions {
   changePriority: (form: HTMLFormElement, value: string) => void;
   changeStatus: (form: HTMLFormElement, value: string, note: string) => void;
   assign: (form: HTMLFormElement, specialistId: number) => void;
-  reply: (form: HTMLFormElement, message: string) => void;
   remove: () => void;
 }
 
-export function renderDetails(container: HTMLElement, ticket: Ticket, directory: SpecialistDirectoryData, actions?: DetailActions): void {
+interface ReplyAction {
+  role: 'requester' | 'support';
+  submit: (form: HTMLFormElement, message: string) => void;
+}
+
+function renderSummary(summary: HTMLElement, ticket: Ticket, directory: SpecialistDirectoryData): void {
   const meta = element('div', undefined, 'detail-meta');
   meta.append(badge(ticket.status), priorityMark(ticket.priority));
 
@@ -123,9 +131,15 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, directory:
     properties.append(property);
   }
 
+  summary.replaceChildren(meta, properties);
+}
+
+export function renderDetails(container: HTMLElement, ticket: Ticket, directory: SpecialistDirectoryData, reply: ReplyAction, actions?: DetailActions): void {
+  const summary = element('div', undefined, 'detail-summary');
+  renderSummary(summary, ticket, directory);
   const description = element('section', undefined, 'detail-section');
   description.append(element('h3', 'Описание'), element('p', ticket.description, 'multiline'));
-  container.replaceChildren(meta, properties, description);
+  container.replaceChildren(summary, description);
 
   if (actions) {
     const controls = element('section', undefined, 'detail-section');
@@ -135,26 +149,17 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, directory:
     if (ticket.status !== 'closed') {
       if (directory.active.length > 0) controls.append(assignmentForm(ticket, directory.active, actions.assign));
       controls.append(priorityForm(ticket, actions.changePriority));
-      const feedback = element('section', undefined, 'detail-section');
-      feedback.append(element('h3', 'Обратная связь'), replyForm(actions.reply));
-      container.append(feedback);
     }
   }
 
+  const feedback = element('section', undefined, 'detail-section ticket-feedback');
+  feedback.hidden = ticket.status === 'closed';
+  feedback.append(element('h3', 'Обратная связь'), replyForm(reply));
+  container.append(feedback);
+
   const history = element('section', undefined, 'detail-section');
   const events = element('ol', undefined, 'timeline');
-  for (const event of [...ticket.history].reverse()) {
-    const item = element('li');
-    item.append(element('strong', eventTitle(event, directory)), dateElement(event.at, true));
-    if (event.kind === 'reply') {
-      item.className = 'reply-event';
-      item.append(element('p', event.message, 'multiline'));
-    }
-    if (event.kind === 'status' && event.resolution) {
-      item.append(element('p', event.resolution, 'multiline'));
-    }
-    events.append(item);
-  }
+  renderHistory(events, ticket, directory);
   history.append(element('h3', 'История обращения'), events);
   container.append(history);
 
@@ -165,6 +170,31 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, directory:
     remove.addEventListener('click', actions.remove);
     footer.append(remove);
     container.append(footer);
+  }
+}
+
+function renderHistory(timeline: HTMLOListElement, ticket: Ticket, directory: SpecialistDirectoryData): void {
+  const items = [...ticket.history].reverse().map((event) => {
+    const item = element('li');
+    item.append(element('strong', eventTitle(event, directory)), dateElement(event.at, true));
+    if (event.kind === 'reply' || event.kind === 'requester-reply') {
+      item.className = event.kind === 'reply' ? 'reply-event' : 'reply-event requester-reply';
+      item.append(element('p', event.message, 'multiline'));
+    }
+    if (event.kind === 'status' && event.resolution) item.append(element('p', event.resolution, 'multiline'));
+    return item;
+  });
+  timeline.replaceChildren(...items);
+}
+
+export function refreshDetails(container: HTMLElement, ticket: Ticket, directory: SpecialistDirectoryData, isRequester: boolean): void {
+  const timeline = container.querySelector<HTMLOListElement>('.timeline');
+  if (timeline) renderHistory(timeline, ticket, directory);
+  if (isRequester) {
+    const summary = container.querySelector<HTMLElement>('.detail-summary');
+    const feedback = container.querySelector<HTMLElement>('.ticket-feedback');
+    if (summary) renderSummary(summary, ticket, directory);
+    if (feedback && !feedback.querySelector('[aria-busy="true"]')) feedback.hidden = ticket.status === 'closed';
   }
 }
 
@@ -188,19 +218,20 @@ function assignmentForm(ticket: Ticket, specialists: readonly Specialist[], subm
   return form;
 }
 
-function replyForm(submit: DetailActions['reply']): HTMLFormElement {
+function replyForm(reply: ReplyAction): HTMLFormElement {
   const form = element('form', undefined, 'reply-form');
   form.noValidate = true;
   const message = element('textarea');
   message.name = 'reply';
   message.rows = 3;
   message.maxLength = limits.reply.max;
-  message.placeholder = 'Что уже сделано или какие данные нужны?';
+  message.placeholder = reply.role === 'requester' ? 'Уточните детали или ответьте на вопрос' : 'Что уже сделано или какие данные нужны?';
   message.required = true;
-  form.append(formLabel('Ответ заявителю', message), formMessage('reply-message'), formButton('Отправить ответ'));
+  const label = reply.role === 'requester' ? 'Ответ техподдержке' : 'Ответ заявителю';
+  form.append(formLabel(label, message), formMessage('reply-message'), formButton('Отправить ответ'));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    submit(form, message.value);
+    reply.submit(form, message.value);
   });
   return form;
 }

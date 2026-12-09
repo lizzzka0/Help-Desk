@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countByStatus, selectTickets } from '../src/queries';
+import { countBySpecialist, countByStatus, selectTickets } from '../src/queries';
 import { parseTicketList, toDto } from '../src/ticket-data';
 import { TicketRegister, TicketValidationError, type TicketDraft } from '../src/tickets';
 
@@ -106,6 +106,44 @@ describe('Журнал обращений', () => {
     register.changeStatus(1, 'closed');
     expect(() => register.reply(1, 'Уже закрыто', 'Анна')).toThrow('Закрытое');
     expect(() => register.assign(1, 2)).toThrow('Закрытое');
+  });
+
+  it('сохраняет переписку обеих сторон и ограничивает ответы заявителя его открытыми заявками', () => {
+    const register = new TicketRegister([]);
+    const ticket = register.create({ ...draft, specialistId: 1, submittedFromPortal: true }, date);
+    const legacy = register.create(draft, date);
+    expect(() => register.requesterReply(legacy.id, 'Уточняю детали.')).toThrow('Мои обращения');
+    expect(() => register.requesterReply(ticket.id, '   ')).toThrow(TicketValidationError);
+    register.reply(ticket.id, 'Какой кабель подключён?', 'Анна', date);
+    const replied = register.requesterReply(ticket.id, '  Подключён HDMI.  ', date);
+
+    expect(replied.history.slice(1)).toEqual([
+      { kind: 'reply', author: 'Анна', message: 'Какой кабель подключён?', at: date },
+      { kind: 'requester-reply', author: draft.requester, message: 'Подключён HDMI.', at: date },
+    ]);
+    expect(parseTicketList([toDto(replied)])).toEqual([replied]);
+    register.changeStatus(ticket.id, 'closed', 'Заменили повреждённый кабель.');
+    expect(() => register.requesterReply(ticket.id, 'Проверю на месте.')).toThrow('Закрытое');
+  });
+
+  it('вычисляет активные и все заявки по текущим назначениям', () => {
+    const register = new TicketRegister([]);
+    register.create({ ...draft, specialistId: 1 }, date);
+    const reassigned = register.create({ ...draft, specialistId: 1 }, date);
+    const resolved = register.create({ ...draft, specialistId: 1 }, date);
+    const closed = register.create({ ...draft, specialistId: 2 }, date);
+    register.create(draft, date);
+    register.assign(reassigned.id, 2);
+    register.changeStatus(reassigned.id, 'in-progress');
+    register.changeStatus(resolved.id, 'resolved', 'Проверили соединение.');
+    register.changeStatus(closed.id, 'closed', 'Настроили изображение.');
+
+    expect(countBySpecialist(register.list())).toEqual(new Map([
+      [1, { active: 1, total: 2 }],
+      [2, { active: 1, total: 2 }],
+    ]));
+    register.remove(closed.id);
+    expect(countBySpecialist(register.list()).get(2)).toEqual({ active: 1, total: 1 });
   });
 
   it('объединяет фильтры и сортирует результат без изменения исходного массива', () => {

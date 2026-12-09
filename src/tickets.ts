@@ -34,7 +34,7 @@ export type TicketEvent = { readonly at: string } & (
   | { readonly kind: 'status'; readonly from: Status; readonly to: Status; readonly resolution?: string }
   | { readonly kind: 'priority'; readonly from: Priority; readonly to: Priority }
   | { readonly kind: 'assignment'; readonly from?: number; readonly to: number }
-  | { readonly kind: 'reply'; readonly author: string; readonly message: string }
+  | { readonly kind: 'reply' | 'requester-reply'; readonly author: string; readonly message: string }
 );
 
 export interface Ticket {
@@ -56,7 +56,7 @@ export const limits = {
   description: { label: 'Описание', min: 10, max: 1500 },
   requester: { label: 'Заявитель', min: 2, max: 60 },
   resolution: { label: 'Решение', min: 10, max: 1000 },
-  reply: { label: 'Ответ заявителю', min: 2, max: 1000 },
+  reply: { label: 'Сообщение', min: 2, max: 1000 },
 } as const;
 
 export function requiresResolution(from: Status, to: Status): boolean {
@@ -190,10 +190,20 @@ export class TicketRegister {
 
   reply(id: number, input: unknown, author: string, at = new Date().toISOString()): Ticket {
     const ticket = this.get(id);
+    return this.addReply(ticket, 'reply', input, validateText(author, 'requester'), at);
+  }
+
+  requesterReply(id: number, input: unknown, at = new Date().toISOString()): Ticket {
+    const ticket = this.get(id);
+    if (!ticket.submittedFromPortal) throw new Error('Ответ доступен в заявках из раздела «Мои обращения».');
+    return this.addReply(ticket, 'requester-reply', input, ticket.requester, at);
+  }
+
+  private addReply(ticket: Ticket, kind: 'reply' | 'requester-reply', input: unknown, author: string, at: string): Ticket {
     if (ticket.status === 'closed') throw new Error('Закрытое обращение нужно возобновить, чтобы отправить ответ.');
     const message = validateText(input, 'reply');
     return this.replace({
-      ...ticket, history: [...ticket.history, { kind: 'reply', author: validateText(author, 'requester'), message, at }],
+      ...ticket, history: [...ticket.history, { kind, author, message, at }],
     });
   }
 

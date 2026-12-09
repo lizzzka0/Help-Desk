@@ -31,7 +31,7 @@ function parseEvent(value: unknown): TicketEvent {
   if (kind === 'assignment' && (from === undefined || isSpecialistId(from)) && isSpecialistId(to) && from !== to) {
     return { kind, at, from, to };
   }
-  if (kind === 'reply') {
+  if (kind === 'reply' || kind === 'requester-reply') {
     return { kind, at, author: validateText(value.author, 'requester'), message: validateText(value.message, 'reply') };
   }
   if (kind === 'priority' && isPriority(from) && isPriority(to) && from !== to) {
@@ -67,6 +67,8 @@ function checkHistory(ticket: Ticket): void {
     } else if (event.kind === 'assignment') {
       if (specialistId !== event.from) throw new Error('Нарушен порядок назначений в истории.');
       specialistId = event.to;
+    } else if (event.kind === 'requester-reply' && (!ticket.submittedFromPortal || event.author !== ticket.requester)) {
+      throw new Error('Ответ заявителя расходится с данными заявки.');
     }
   }
 

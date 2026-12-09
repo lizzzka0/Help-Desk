@@ -56,6 +56,41 @@ describe('Журнал обращений', () => {
     expect(register.list()[0].history).toHaveLength(4);
   });
 
+  it('записывает выбор специалиста, переназначение и ответ в историю портальной заявки', () => {
+    const register = new TicketRegister([]);
+    expect(() => register.create({ ...draft, submittedFromPortal: true })).toThrow('Выберите специалиста');
+    const created = register.create({ ...draft, specialistId: 1, submittedFromPortal: true }, date);
+    register.assign(created.id, 2, date);
+    expect(() => register.reply(created.id, '   ', 'Михаил', date)).toThrow(TicketValidationError);
+    const replied = register.reply(created.id, '  Проверяем подключение.  ', 'Михаил', date);
+
+    expect(replied).toMatchObject({ specialistId: 2, submittedFromPortal: true, status: 'new' });
+    expect(replied.history).toEqual([
+      { kind: 'created', specialistId: 1, at: date },
+      { kind: 'assignment', from: 1, to: 2, at: date },
+      { kind: 'reply', author: 'Михаил', message: 'Проверяем подключение.', at: date },
+    ]);
+    expect(parseTicketList([toDto(replied)])).toEqual([replied]);
+    expect(() => parseTicketList([{ ...toDto(replied), specialistId: 1 }])).toThrow('запись 1');
+    const filters = { query: '', status: 'all', priority: 'all', sort: 'newest' } as const;
+    expect(selectTickets([replied], { ...filters, specialist: 1 })).toEqual([]);
+    expect(selectTickets([replied], { ...filters, specialist: 2 })).toEqual([replied]);
+  });
+
+  it('читает старую запись без специалиста и позволяет назначить её в очереди', () => {
+    const old = {
+      ...draft, id: 1, status: 'new', created_at: date, history: [{ kind: 'created', at: date }],
+    };
+    const register = new TicketRegister(parseTicketList([old]));
+    expect(register.get(1).submittedFromPortal).toBeUndefined();
+    expect(register.assign(1, 1, date).specialistId).toBe(1);
+    register.changeStatus(1, 'in-progress');
+    register.changeStatus(1, 'resolved', 'Восстановили подключение.');
+    register.changeStatus(1, 'closed');
+    expect(() => register.reply(1, 'Уже закрыто', 'Анна')).toThrow('Закрытое');
+    expect(() => register.assign(1, 2)).toThrow('Закрытое');
+  });
+
   it('объединяет фильтры и сортирует результат без изменения исходного массива', () => {
     const register = new TicketRegister([]);
     register.create(draft, date);

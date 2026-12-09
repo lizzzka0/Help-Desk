@@ -19,7 +19,10 @@ export class LocalTicketSource implements TicketSource {
 
   async load(): Promise<Ticket[]> {
     await this.wait('load');
-    return this.readSaved() ?? this.loadDemoTickets();
+    const saved = this.readSaved();
+    if (saved !== undefined) return saved;
+    const demo = await this.loadDemoTickets();
+    return this.readSaved() ?? demo;
   }
 
   async save(update: UpdateTickets): Promise<Ticket[]> {
@@ -40,7 +43,7 @@ export class LocalTicketSource implements TicketSource {
     return updated;
   }
 
-  private readSaved(): Ticket[] | undefined {
+  readSaved(): Ticket[] | undefined {
     let saved: string | null;
     try {
       saved = this.storage.getItem(storageKey);

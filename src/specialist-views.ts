@@ -1,0 +1,56 @@
+import accessPhoto from './assets/specialist-access.webp';
+import networkPhoto from './assets/specialist-network.webp';
+import hardwarePhoto from './assets/server-room.webp';
+import { SpecialistValidationError, type Specialist } from './specialists';
+import { element } from './views';
+
+const photoUrls = { access: accessPhoto, network: networkPhoto, hardware: hardwarePhoto };
+
+export function renderSpecialists(container: HTMLElement, specialists: readonly Specialist[], isStaff: boolean, canSubmit: boolean): void {
+  container.replaceChildren();
+  for (const specialist of specialists) {
+    const { photo, name, specialty, description } = specialist;
+    const card = element('article', undefined, 'specialist-card');
+    const image = element('img', undefined, 'specialist-photo');
+    image.alt = '';
+    image.src = photo.kind === 'preset' ? photoUrls[photo.key] : photo.dataUrl;
+    if (photo.kind === 'preset') image.dataset.photo = photo.key;
+
+    const content = element('div', undefined, 'specialist-content');
+    const button = element('button', isStaff ? 'Редактировать' : 'Выбрать специалиста', `button ${isStaff ? 'secondary' : 'primary'}`);
+    button.type = 'button';
+    button.dataset.specialist = String(specialist.id);
+    button.setAttribute('aria-label', `${isStaff ? 'Редактировать карточку' : 'Выбрать специалиста'}: ${name}`);
+    button.disabled = !isStaff && !canSubmit;
+    content.append(element('p', specialty, 'specialist-role'), element('h2', name), element('p', description, 'specialist-description'), button);
+    card.append(image, content);
+    container.append(card);
+  }
+}
+
+export async function preparePhoto(file: File): Promise<Specialist['photo']> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+    throw new SpecialistValidationError('photo', 'Выберите изображение JPEG, PNG или WebP до 10 МБ.');
+  }
+
+  let image: ImageBitmap;
+  try {
+    image = await createImageBitmap(file);
+  } catch {
+    throw new SpecialistValidationError('photo', 'Не удалось открыть фотографию. Выберите другой файл.');
+  }
+  try {
+    const scale = Math.min(1, 600 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new SpecialistValidationError('photo', 'Браузер не смог обработать фотографию.');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return { kind: 'uploaded', dataUrl: canvas.toDataURL('image/jpeg', 0.82) };
+  } finally {
+    image.close();
+  }
+}

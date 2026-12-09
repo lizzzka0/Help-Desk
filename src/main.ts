@@ -1,13 +1,18 @@
 import './styles.css';
 import { runAsync, type AsyncState } from './async-state';
 import { countByStatus, selectTickets, type TicketFilters } from './queries';
-import { LocalTicketSource, type TicketSource } from './source';
+import { LocalTicketSource, storageKey } from './source';
+import { preparePhoto, renderSpecialists } from './specialist-views';
+import {
+  isSpecialistId, SpecialistDirectory, SpecialistValidationError, specialistStorageKey,
+  validateSpecialistText, type Specialist,
+} from './specialists';
 import { bindThemeButtons } from './theme';
 import {
   categoryLabels, isPriority, isStatus, limits, priorityLabels, TicketRegister,
   ticketNumber, TicketValidationError, validateDraft, type Ticket,
 } from './tickets';
-import { element, fillOptions, renderDetails, renderRows } from './views';
+import { element, fillOptions, fillSpecialistOptions, renderDetails, renderRows } from './views';
 
 function requiredElement<T extends Element>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -15,39 +20,78 @@ function requiredElement<T extends Element>(selector: string): T {
   return node;
 }
 
-const search = requiredElement<HTMLInputElement>('#search');
-const priorityFilter = requiredElement<HTMLSelectElement>('#filter-priority');
-const sort = requiredElement<HTMLSelectElement>('#sort');
-const statusFilters = document.querySelectorAll<HTMLButtonElement>('[data-filter-status]');
+const pageTitles = {
+  specialists: 'Специалисты поддержки',
+  'my-tickets': 'Мои обращения',
+  support: 'Очередь заявок',
+  staff: 'Сотрудники',
+} as const;
+
+type Page = keyof typeof pageTitles;
+
+function pageFromHash(): Page {
+  const name = location.hash.slice(1);
+  switch (name) {
+    case 'my-tickets':
+    case 'support':
+    case 'staff': return name;
+    default: return 'specialists';
+  }
+}
+
+const pageTitle = requiredElement<HTMLElement>('#page-title');
+const clientNav = requiredElement<HTMLElement>('#client-nav');
+const supportNav = requiredElement<HTMLElement>('#support-nav');
+const directoryPanel = requiredElement<HTMLElement>('#directory-panel');
+const directoryMessage = requiredElement<HTMLElement>('#directory-message');
+const specialistCards = requiredElement<HTMLElement>('#specialist-cards');
+const journalPanel = requiredElement<HTMLElement>('#journal-panel');
 const journalContent = requiredElement<HTMLElement>('#journal-content');
 const journalMessage = requiredElement<HTMLElement>('#journal-message');
+const loadFeedback = requiredElement<HTMLElement>('#load-feedback');
 const count = requiredElement<HTMLElement>('#ticket-count');
 const table = requiredElement<HTMLTableElement>('#ticket-table');
 const rows = requiredElement<HTMLTableSectionElement>('#ticket-rows');
+const search = requiredElement<HTMLInputElement>('#search');
+const priorityFilter = requiredElement<HTMLSelectElement>('#filter-priority');
+const assigneeFilter = requiredElement<HTMLSelectElement>('#filter-assignee');
+const sort = requiredElement<HTMLSelectElement>('#sort');
+const statusFilters = document.querySelectorAll<HTMLButtonElement>('[data-filter-status]');
+
 const newTicket = requiredElement<HTMLButtonElement>('#new-ticket');
+const newSpecialist = requiredElement<HTMLButtonElement>('#new-specialist');
 const notice = requiredElement<HTMLElement>('#notice');
 const createDialog = requiredElement<HTMLDialogElement>('#create-dialog');
 const createForm = requiredElement<HTMLFormElement>('#create-form');
 const createPriority = requiredElement<HTMLSelectElement>('#create-priority');
+const createSpecialist = requiredElement<HTMLSelectElement>('#create-specialist');
 const detailDialog = requiredElement<HTMLDialogElement>('#detail-dialog');
 const detailNumber = requiredElement<HTMLElement>('#detail-number');
 const detailTitle = requiredElement<HTMLElement>('#detail-title');
 const detailNotice = requiredElement<HTMLElement>('#detail-notice');
 const detailContent = requiredElement<HTMLElement>('#detail-content');
+const staffDialog = requiredElement<HTMLDialogElement>('#staff-dialog');
+const staffForm = requiredElement<HTMLFormElement>('#staff-form');
 
+const storage = {
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value),
+};
 const fail = new URLSearchParams(location.search).get('fail');
-const source: TicketSource = new LocalTicketSource({
-  getItem: (key) => localStorage.getItem(key),
-  setItem: (key, value) => localStorage.setItem(key, value),
-}, `${import.meta.env.BASE_URL}demo-tickets.json`, fail === 'load' || fail === 'save' ? fail : undefined);
+const source = new LocalTicketSource(storage, `${import.meta.env.BASE_URL}demo-tickets.json`,
+  fail === 'load' || fail === 'save' ? fail : undefined);
+const directory = new SpecialistDirectory(storage);
 
 const filters: TicketFilters = { query: '', status: 'all', priority: 'all', sort: 'newest' };
+let page: Page = pageFromHash();
 let journal: AsyncState<Ticket[]> = { status: 'idle' };
+let specialists: Specialist[] = [];
 let saving = false;
 let openTicketId: number | undefined;
+let ticketTrigger: HTMLButtonElement | undefined;
+let editingSpecialist: Specialist | undefined;
 
 bindThemeButtons({ light: requiredElement('#theme-light'), dark: requiredElement('#theme-dark') });
-
 fillOptions(priorityFilter, priorityLabels);
 fillOptions(createPriority, priorityLabels);
 fillOptions(requiredElement<HTMLSelectElement>('#create-category'), categoryLabels);
@@ -62,61 +106,118 @@ function resetFilters(): void {
   filters.priority = priorityFilter.value = 'all';
   filters.sort = sort.value = 'newest';
   filters.status = 'all';
-  renderJournal();
-  search.focus();
+  filters.specialist = undefined;
+  assigneeFilter.value = 'all';
+}
+
+function selectPage(next: Page, focusHeading = false): void {
+  page = next;
+  const isStaff = page === 'support' || page === 'staff';
+  clientNav.hidden = isStaff;
+  supportNav.hidden = !isStaff;
+  directoryPanel.hidden = page !== 'specialists' && page !== 'staff';
+  journalPanel.hidden = !directoryPanel.hidden;
+  requiredElement<HTMLElement>('#assignee-filter-group').hidden = page !== 'support';
+  newTicket.hidden = page !== 'my-tickets';
+  newSpecialist.hidden = page !== 'staff';
+  pageTitle.textContent = pageTitles[page];
+
+  for (const link of document.querySelectorAll<HTMLElement>('[data-page], [data-role]')) {
+    if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+    else if (link.dataset.role === (isStaff ? 'support' : 'client')) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
+  }
+  notice.textContent = '';
+  resetFilters();
+  renderPage();
+  if (focusHeading) pageTitle.focus();
+}
+
+function readDirectory(): void {
+  try {
+    specialists = directory.list();
+    directoryMessage.textContent = '';
+  } catch (error) {
+    specialists = [];
+    directoryMessage.textContent = error instanceof Error ? error.message : 'Не удалось загрузить сотрудников.';
+  }
+  newSpecialist.disabled = Boolean(directoryMessage.textContent);
+  const currentFilter = assigneeFilter.value;
+  fillSpecialistOptions(assigneeFilter, specialists, 2);
+  assigneeFilter.value = currentFilter;
+  if (!assigneeFilter.value) {
+    assigneeFilter.value = 'all';
+    filters.specialist = undefined;
+  }
+}
+
+function renderPage(): void {
+  const canSubmit = journal.status === 'success' && specialists.length > 0;
+  newTicket.disabled = !canSubmit;
+  loadFeedback.replaceChildren();
+  if (!journalPanel.hidden && journal.status === 'loading') {
+    loadFeedback.append(element('p', 'Загружаем обращения…', 'loading'));
+  }
+  if (page !== 'staff' && journal.status === 'error') {
+    const retry = element('button', 'Повторить загрузку', 'button secondary');
+    retry.type = 'button';
+    retry.addEventListener('click', () => void loadJournal());
+    loadFeedback.append(element('p', journal.message), retry);
+  }
+
+  if (directoryPanel.hidden) renderJournal();
+  else renderSpecialists(specialistCards, specialists, page === 'staff', canSubmit);
+}
+
+function ticketsForPage(): Ticket[] {
+  if (journal.status !== 'success') return [];
+  return page === 'my-tickets' ? journal.data.filter((ticket) => ticket.submittedFromPortal) : journal.data;
 }
 
 function renderJournal(): void {
-  newTicket.disabled = journal.status !== 'success';
   journalContent.ariaBusy = String(journal.status === 'loading');
   journalMessage.replaceChildren();
   count.hidden = true;
   table.hidden = true;
 
+  const tickets = ticketsForPage();
+  const totals = countByStatus(tickets);
   for (const button of statusFilters) {
-    button.ariaPressed = String(button.dataset.filterStatus === filters.status);
-  }
-
-  if (journal.status === 'loading') {
-    journalMessage.append(element('p', 'Загружаем обращения…', 'loading'));
-    return;
-  }
-  if (journal.status === 'error') {
-    const retry = element('button', 'Повторить загрузку', 'button secondary');
-    retry.type = 'button';
-    retry.addEventListener('click', () => void loadJournal());
-    journalMessage.append(element('p', journal.message), retry);
-    return;
+    const status = button.dataset.filterStatus;
+    button.ariaPressed = String(status === filters.status);
+    const value = button.querySelector('[data-count]');
+    if (value) value.textContent = journal.status === 'success' ? String(isStatus(status) ? totals[status] : tickets.length) : '';
   }
   if (journal.status !== 'success') return;
 
-  const totals = countByStatus(journal.data);
-  for (const button of statusFilters) {
-    const value = button.querySelector('[data-count]');
-    const status = button.dataset.filterStatus;
-    if (value) value.textContent = String(isStatus(status) ? totals[status] : journal.data.length);
-  }
-
-  const visible = selectTickets(journal.data, filters);
-  renderRows(rows, visible);
+  const visible = selectTickets(tickets, filters);
+  renderRows(rows, visible, specialists, page === 'support');
   if (visible.length > 0) {
     table.hidden = false;
-  } else if (journal.data.length > 0) {
+  } else if (tickets.length > 0) {
     const reset = element('button', 'Сбросить фильтры', 'button secondary');
     reset.type = 'button';
-    reset.addEventListener('click', resetFilters);
+    reset.addEventListener('click', () => {
+      resetFilters();
+      renderJournal();
+      search.focus();
+    });
     journalMessage.append(element('p', 'По заданным условиям ничего не найдено.'), reset);
+  } else if (page === 'my-tickets') {
+    const link = element('a', 'Выбрать специалиста', 'button secondary');
+    link.href = '#specialists';
+    journalMessage.append(element('p', 'Здесь появятся отправленные тобой обращения и ответы поддержки.'), link);
   } else {
-    journalMessage.append(element('p', 'Журнал пока пуст. Создайте первое обращение.'));
+    journalMessage.append(element('p', 'В очереди пока нет обращений.'));
   }
-  count.textContent = `Показано ${visible.length} из ${journal.data.length}`;
+  count.textContent = `Показано ${visible.length} из ${tickets.length}`;
   count.hidden = false;
 }
 
 function loadJournal(): Promise<void> {
   return runAsync(() => source.load(), (state) => {
     journal = state;
-    renderJournal();
+    renderPage();
   });
 }
 
@@ -124,25 +225,21 @@ function clearFormError(form: HTMLFormElement, message: HTMLElement): void {
   message.textContent = '';
   for (const control of form.querySelectorAll('[aria-invalid]')) {
     control.removeAttribute('aria-invalid');
-    control.removeAttribute('aria-describedby');
+    if (control.getAttribute('aria-describedby') === message.id) control.removeAttribute('aria-describedby');
   }
 }
 
 function reportFormError(form: HTMLFormElement, message: HTMLElement, error: unknown): void {
-  message.textContent = error instanceof Error ? error.message : 'Не удалось сохранить обращение.';
-  if (error instanceof TicketValidationError) {
+  message.textContent = error instanceof Error ? error.message : 'Не удалось сохранить изменения.';
+  if (error instanceof TicketValidationError || error instanceof SpecialistValidationError) {
     const control = form.querySelector<HTMLElement>(`[name="${error.field}"]`);
     control?.setAttribute('aria-invalid', 'true');
-    control?.setAttribute('aria-describedby', message.id);
+    if (!control?.hasAttribute('aria-describedby')) control?.setAttribute('aria-describedby', message.id);
     control?.focus();
   }
 }
 
-async function saveTicket(
-  form: HTMLFormElement,
-  change: (register: TicketRegister) => Ticket,
-  onSuccess: (ticket: Ticket) => void,
-): Promise<void> {
+async function submitForm<T>(form: HTMLFormElement, operation: () => Promise<T>, onSuccess: (result: T) => void): Promise<void> {
   if (saving) return;
   const dialog = form.closest('dialog');
   const message = form.querySelector<HTMLElement>('.form-message');
@@ -157,23 +254,12 @@ async function saveTicket(
   enabled.forEach((control) => { control.disabled = true; });
   if (submit) submit.textContent = 'Сохраняем…';
   form.setAttribute('aria-busy', 'true');
-  detailNotice.textContent = '';
 
-  let changed: Ticket | undefined;
-  let tickets: Ticket[];
+  let result: { value: T } | { error: unknown };
   try {
-    tickets = await source.save((current) => {
-      const register = new TicketRegister(current);
-      changed = change(register);
-      return register.list();
-    });
+    result = { value: await operation() };
   } catch (error) {
-    // После сбоя восстанавливаем доступ к полям, чтобы их можно было исправить или отправить повторно.
-    queueMicrotask(() => {
-      reportFormError(form, message, error);
-      if (!(error instanceof TicketValidationError)) submit?.focus();
-    });
-    return;
+    result = { error };
   } finally {
     saving = false;
     enabled.forEach((control) => { control.disabled = false; });
@@ -181,38 +267,105 @@ async function saveTicket(
     form.removeAttribute('aria-busy');
   }
 
-  journal = { status: 'success', data: tickets };
-  renderJournal();
-  if (changed) onSuccess(changed);
+  if ('value' in result) onSuccess(result.value);
+  else {
+    submit?.focus();
+    reportFormError(form, message, result.error);
+  }
+}
+
+function saveTicket(form: HTMLFormElement, change: (register: TicketRegister) => Ticket, onSuccess: (ticket: Ticket) => void): Promise<void> {
+  detailNotice.textContent = '';
+  return submitForm(form, async () => {
+    let changed: Ticket | undefined;
+    const tickets = await source.save((current) => {
+      const register = new TicketRegister(current);
+      changed = change(register);
+      return register.list();
+    });
+    return { tickets, changed };
+  }, ({ tickets, changed }) => {
+    journal = { status: 'success', data: tickets };
+    renderPage();
+    if (changed) onSuccess(changed);
+  });
+}
+
+function requireSpecialist(id: number): void {
+  if (!isSpecialistId(id) || !directory.list().some((person) => person.id === id)) {
+    throw new TicketValidationError('specialist', 'Выберите специалиста из справочника.');
+  }
 }
 
 function showDetails(ticket: Ticket): void {
   openTicketId = ticket.id;
   detailNumber.textContent = ticketNumber(ticket.id);
   detailTitle.textContent = ticket.title;
-  renderDetails(detailContent, ticket, {
+  function update(form: HTMLFormElement, change: (register: TicketRegister) => Ticket, feedback: string): void {
+    void saveTicket(form, change, (updated) => {
+      if (!detailDialog.open) return;
+      showDetails(updated);
+      detailNotice.textContent = feedback;
+    });
+  }
+  renderDetails(detailContent, ticket, specialists, page === 'support' ? {
     changePriority: (form, priority) => {
-      if (!isPriority(priority)) return;
-      void saveTicket(form, (register) => register.changePriority(ticket.id, priority), (updated) => {
-        showDetails(updated);
-        detailNotice.textContent = 'Приоритет сохранён.';
-      });
+      if (isPriority(priority)) update(form, (register) => register.changePriority(ticket.id, priority), 'Приоритет сохранён.');
     },
     changeStatus: (form, status, note) => {
-      if (!isStatus(status)) return;
-      void saveTicket(form, (register) => register.changeStatus(ticket.id, status, note), (updated) => {
-        showDetails(updated);
-        detailNotice.textContent = 'Статус обновлён.';
-      });
+      if (isStatus(status)) update(form, (register) => register.changeStatus(ticket.id, status, note), 'Статус обновлён.');
     },
-  });
+    assign: (form, specialistId) => {
+      update(form, (register) => {
+        requireSpecialist(specialistId);
+        return register.assign(ticket.id, specialistId);
+      }, 'Специалист назначен.');
+    },
+    reply: (form, message) => {
+      update(form, (register) => {
+        const active = register.get(ticket.id);
+        const author = specialists.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
+        return register.reply(ticket.id, message, author);
+      }, 'Ответ отправлен заявителю.');
+    },
+  } : undefined);
   if (!detailDialog.open) detailDialog.showModal();
   detailTitle.focus();
+}
+
+function openCreate(trigger: HTMLButtonElement, specialistId?: number): void {
+  if (journal.status !== 'success' || specialists.length === 0) return;
+  ticketTrigger = trigger;
+  createForm.reset();
+  createPriority.value = 'normal';
+  fillSpecialistOptions(createSpecialist, specialists);
+  createSpecialist.value = specialistId === undefined ? '' : String(specialistId);
+  clearFormError(createForm, requiredElement('#create-message'));
+  notice.textContent = '';
+  createDialog.showModal();
+}
+
+function openStaffForm(specialist?: Specialist): void {
+  editingSpecialist = specialist;
+  staffForm.reset();
+  clearFormError(staffForm, requiredElement('#staff-message'));
+  requiredElement('#staff-heading').textContent = specialist ? 'Карточка сотрудника' : 'Новый сотрудник';
+  requiredElement('#photo-hint').textContent = specialist ? 'Оставь поле пустым, чтобы сохранить текущее фото.' : 'JPEG, PNG или WebP, до 10 МБ.';
+  for (const field of ['name', 'specialty', 'description'] as const) {
+    requiredElement<HTMLInputElement | HTMLTextAreaElement>(`#staff-form [name="${field}"]`).value = specialist?.[field] ?? '';
+  }
+  notice.textContent = '';
+  staffDialog.showModal();
 }
 
 search.addEventListener('input', () => { filters.query = search.value; renderJournal(); });
 priorityFilter.addEventListener('change', () => {
   filters.priority = isPriority(priorityFilter.value) ? priorityFilter.value : 'all';
+  renderJournal();
+});
+assigneeFilter.addEventListener('change', () => {
+  const id = Number(assigneeFilter.value);
+  filters.specialist = assigneeFilter.value === 'unassigned' ? 'unassigned' : isSpecialistId(id) ? id : undefined;
   renderJournal();
 });
 sort.addEventListener('change', () => {
@@ -226,36 +379,66 @@ for (const button of statusFilters) {
   });
 }
 
-newTicket.addEventListener('click', () => {
-  createForm.reset();
-  createPriority.value = 'normal';
-  clearFormError(createForm, requiredElement('#create-message'));
-  notice.textContent = '';
-  createDialog.showModal();
+newTicket.addEventListener('click', () => openCreate(newTicket));
+newSpecialist.addEventListener('click', () => openStaffForm());
+specialistCards.addEventListener('click', (event) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest<HTMLButtonElement>('[data-specialist]');
+  if (!button) return;
+  const specialist = specialists.find((person) => person.id === Number(button.dataset.specialist));
+  if (!specialist) return;
+  if (page === 'staff') openStaffForm(specialist);
+  else if (page === 'specialists') openCreate(button, specialist.id);
 });
+
 createForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const data = new FormData(createForm);
   const message = requiredElement<HTMLElement>('#create-message');
   clearFormError(createForm, message);
   try {
+    const specialistId = Number(data.get('specialist'));
+    requireSpecialist(specialistId);
     const draft = validateDraft({
       title: data.get('title'), requester: data.get('requester'), description: data.get('description'),
       category: data.get('category'), priority: data.get('priority'),
     });
-    void saveTicket(createForm, (register) => register.create(draft), (ticket) => {
+    void saveTicket(createForm, (register) => register.create({ ...draft, specialistId, submittedFromPortal: true }), (ticket) => {
       createDialog.close();
-      notice.textContent = `Обращение ${ticketNumber(ticket.id)} создано.`;
+      if (page !== 'my-tickets') location.hash = 'my-tickets';
+      selectPage('my-tickets', true);
+      notice.textContent = `Обращение ${ticketNumber(ticket.id)} отправлено специалисту.`;
     });
   } catch (error) {
     reportFormError(createForm, message, error);
   }
 });
 
+staffForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const data = new FormData(staffForm);
+  const savedProfile = editingSpecialist;
+
+  void submitForm(staffForm, async () => {
+    const name = validateSpecialistText(data.get('name'), 'name');
+    const specialty = validateSpecialistText(data.get('specialty'), 'specialty');
+    const description = validateSpecialistText(data.get('description'), 'description');
+    const file = data.get('photo');
+    const photo = file instanceof File && file.size > 0 ? await preparePhoto(file) : savedProfile?.photo;
+    if (!photo) throw new SpecialistValidationError('photo', 'Добавь фотографию сотрудника.');
+    return directory.save({ name, specialty, description, photo }, savedProfile?.id);
+  }, () => {
+    readDirectory();
+    renderPage();
+    staffDialog.close();
+    notice.textContent = savedProfile ? 'Карточка сотрудника обновлена.' : 'Сотрудник добавлен в справочник.';
+  });
+});
+
 rows.addEventListener('click', (event) => {
-  if (!(event.target instanceof Element) || journal.status !== 'success') return;
+  if (!(event.target instanceof Element)) return;
   const button = event.target.closest<HTMLButtonElement>('[data-ticket]');
-  const ticket = journal.data.find(({ id }) => id === Number(button?.dataset.ticket));
+  const ticket = ticketsForPage().find(({ id }) => id === Number(button?.dataset.ticket));
   if (ticket) {
     notice.textContent = '';
     detailNotice.textContent = '';
@@ -267,15 +450,56 @@ detailDialog.addEventListener('close', () => {
   (trigger ?? search).focus();
   openTicketId = undefined;
 });
-createDialog.addEventListener('close', () => newTicket.focus());
+createDialog.addEventListener('close', () => {
+  if (ticketTrigger?.getClientRects().length) ticketTrigger.focus();
+  else pageTitle.focus();
+  ticketTrigger = undefined;
+});
+staffDialog.addEventListener('close', () => {
+  const trigger = specialistCards.querySelector<HTMLButtonElement>(`[data-specialist="${editingSpecialist?.id}"]`);
+  (trigger ?? newSpecialist).focus();
+  editingSpecialist = undefined;
+});
 
-for (const dialog of [createDialog, detailDialog]) {
-  dialog.addEventListener('cancel', (event) => {
-    if (saving) event.preventDefault();
-  });
-  for (const button of dialog.querySelectorAll('[data-close]')) {
+for (const dialog of [createDialog, detailDialog, staffDialog]) {
+  dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
+  for (const button of dialog.querySelectorAll('button[data-close]')) {
     button.addEventListener('click', () => dialog.close());
   }
 }
 
+window.addEventListener('hashchange', () => {
+  const next = pageFromHash();
+  if (page !== next) {
+    for (const dialog of [createDialog, detailDialog, staffDialog]) dialog.close();
+    selectPage(next, true);
+  }
+});
+window.addEventListener('storage', (event) => {
+  if (event.key === specialistStorageKey) {
+    readDirectory();
+    renderPage();
+  }
+  if (event.key === storageKey && journal.status === 'success') {
+    try {
+      const tickets = source.readSaved();
+      if (tickets === undefined) {
+        void loadJournal();
+        return;
+      }
+      journal = { status: 'success', data: tickets };
+      renderPage();
+      if (page === 'my-tickets' && detailDialog.open) {
+        const updated = ticketsForPage().find((ticket) => ticket.id === openTicketId);
+        if (updated) renderDetails(detailContent, updated, specialists);
+      }
+    } catch (error) {
+      journal = { status: 'error', message: error instanceof Error ? error.message : 'Не удалось обновить обращения.' };
+      renderPage();
+    }
+  }
+});
+
+readDirectory();
+selectPage(page);
 void loadJournal();

@@ -1,4 +1,5 @@
 import { isPriority, isStatus, transitions, validateDraft, validateText, type Priority, type Status, type Ticket, type TicketEvent } from './tickets';
+import { isSpecialistId } from './specialists';
 
 type TicketDto = Omit<Ticket, 'createdAt'> & { created_at: string };
 
@@ -24,7 +25,15 @@ function parseEvent(value: unknown): TicketEvent {
   const at = parseDate(value.at);
   const { kind, from, to } = value;
 
-  if (kind === 'created') return { kind, at };
+  if (kind === 'created' && (value.specialistId === undefined || isSpecialistId(value.specialistId))) {
+    return { kind, at, specialistId: value.specialistId };
+  }
+  if (kind === 'assignment' && (from === undefined || isSpecialistId(from)) && isSpecialistId(to) && from !== to) {
+    return { kind, at, from, to };
+  }
+  if (kind === 'reply') {
+    return { kind, at, author: validateText(value.author, 'requester'), message: validateText(value.message, 'reply') };
+  }
   if (kind === 'priority' && isPriority(from) && isPriority(to) && from !== to) {
     return { kind, at, from, to };
   }
@@ -43,34 +52,43 @@ function checkHistory(ticket: Ticket): void {
 
   let status: Status = 'new';
   let priority: Priority | undefined;
+  let specialistId = creation.specialistId;
+  if (ticket.submittedFromPortal && specialistId === undefined) throw new Error('Специалист не выбран.');
   for (const event of changes) {
     if (status === 'closed' || event.kind === 'created') throw new Error('История обращения повреждена.');
     if (event.kind === 'status') {
       if (event.from !== status) throw new Error('Нарушен порядок статусов в истории.');
       status = event.to;
-    } else {
+    } else if (event.kind === 'priority') {
       if (priority && event.from !== priority) throw new Error('Нарушен порядок приоритетов в истории.');
       priority = event.to;
+    } else if (event.kind === 'assignment') {
+      if (specialistId !== event.from) throw new Error('Нарушен порядок назначений в истории.');
+      specialistId = event.to;
     }
   }
 
-  if (status !== ticket.status || (priority && priority !== ticket.priority)) {
+  if (status !== ticket.status || specialistId !== ticket.specialistId || (priority && priority !== ticket.priority)) {
     throw new Error('Карточка расходится с историей обращения.');
   }
 }
 
 function fromDto(value: unknown): Ticket {
   assertRecord(value);
-  const { id, status, history } = value;
+  const { id, status, history, specialistId, submittedFromPortal } = value;
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || !isStatus(status) || !Array.isArray(history)) {
     throw new Error('Некорректный номер, статус или история.');
+  }
+  if ((specialistId !== undefined && !isSpecialistId(specialistId)) ||
+      (submittedFromPortal !== undefined && submittedFromPortal !== true)) {
+    throw new Error('Некорректный специалист или источник обращения.');
   }
   const ticket: Ticket = {
     ...validateDraft({
       title: value.title, requester: value.requester, category: value.category,
       priority: value.priority, description: value.description,
     }),
-    id, status, createdAt: parseDate(value.created_at), history: history.map(parseEvent),
+    id, status, specialistId, submittedFromPortal, createdAt: parseDate(value.created_at), history: history.map(parseEvent),
   };
   checkHistory(ticket);
   return ticket;

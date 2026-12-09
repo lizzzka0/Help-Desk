@@ -17,6 +17,10 @@
     <header class="masthead">
       <div class="container masthead-content">
         <span class="brand"><span class="brand-mark" aria-hidden="true">HD</span>Help Desk</span>
+        <nav class="role-switch" aria-label="Режим работы">
+          <a href="#specialists" data-role="client" aria-current="true">Пользователю</a>
+          <a href="#support" data-role="support">Поддержке</a>
+        </nav>
         <div class="theme-switch" role="group" aria-label="Цветовая тема">
           <button id="theme-light" type="button" aria-pressed="false">Светлая</button>
           <button id="theme-dark" type="button" aria-pressed="false">Тёмная</button>
@@ -25,22 +29,33 @@
     </header>
 
     <main class="container workspace">
+      <nav id="client-nav" class="section-links" aria-label="Разделы для заявителя">
+        <a href="#specialists" data-page="specialists">Специалисты</a>
+        <a href="#my-tickets" data-page="my-tickets">Мои обращения</a>
+      </nav>
+      <nav id="support-nav" class="section-links" aria-label="Разделы поддержки" hidden>
+        <a href="#support" data-page="support">Очередь заявок</a>
+        <a href="#staff" data-page="staff">Сотрудники</a>
+      </nav>
       <div class="page-heading">
-        <h1>Обращения</h1>
-        <button id="new-ticket" class="button primary" type="button" disabled>
+        <h1 id="page-title" tabindex="-1">Специалисты поддержки</h1>
+        <button id="new-ticket" class="button primary" type="button" disabled hidden>
           <span class="plus" aria-hidden="true">+</span> Новое обращение
+        </button>
+        <button id="new-specialist" class="button primary" type="button" hidden>
+          <span class="plus" aria-hidden="true">+</span> Добавить сотрудника
         </button>
       </div>
 
       <div id="notice" class="notice" role="status"></div>
+      <div id="load-feedback" class="journal-message" role="status"></div>
 
-      <div class="workspace-grid">
-        <figure class="server-room">
-          <img src="/src/assets/server-room.webp" width="960" height="1280" alt="Человек за сетчатой дверцей серверного шкафа" />
-          <figcaption>Серверная</figcaption>
-        </figure>
+      <section id="directory-panel" aria-labelledby="page-title">
+        <div id="directory-message" class="form-message" role="alert"></div>
+        <div id="specialist-cards" class="specialist-grid"></div>
+      </section>
 
-        <section class="journal" aria-label="Журнал обращений">
+        <section id="journal-panel" class="journal" aria-label="Журнал обращений" hidden>
           <div class="status-filters" role="group" aria-label="Фильтр по статусу">
             <button type="button" data-filter-status="all" aria-label="Все обращения" aria-pressed="true">Все <span data-count aria-hidden="true"></span></button>
             <button type="button" data-filter-status="new" aria-pressed="false">Новые <span data-count aria-hidden="true"></span></button>
@@ -66,6 +81,10 @@
                 <option value="priority">По приоритету</option>
               </select>
             </label>
+            <label id="assignee-filter-group" class="filter-control" hidden>
+              <span class="sr-only">Фильтр по специалисту</span>
+              <select id="filter-assignee"><option value="all">Все специалисты</option><option value="unassigned">Без назначения</option></select>
+            </label>
           </div>
 
           <div id="journal-content" aria-busy="true">
@@ -83,7 +102,6 @@
             <span>Обращения хранятся в этом браузере</span>
           </footer>
         </section>
-      </div>
     </main>
 
     <dialog id="create-dialog" aria-labelledby="create-heading">
@@ -92,6 +110,7 @@
         <button class="close" type="button" data-close aria-label="Закрыть окно">×</button>
       </div>
       <form id="create-form" novalidate>
+        <label>Специалист <select id="create-specialist" name="specialist" required><option value="">Выберите специалиста</option></select></label>
         <label>Тема <input name="title" placeholder="Кратко опишите проблему" required autofocus /></label>
         <label>Заявитель <input name="requester" placeholder="Имя и фамилия" required /></label>
         <div class="form-grid">
@@ -102,7 +121,26 @@
         <p class="form-message" id="create-message" role="alert"></p>
         <div class="dialog-actions">
           <button class="button secondary" type="button" data-close>Отмена</button>
-          <button class="button primary" type="submit">Создать обращение</button>
+          <button class="button primary" type="submit">Отправить обращение</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="staff-dialog" aria-labelledby="staff-heading">
+      <div class="dialog-heading">
+        <h2 id="staff-heading">Новый сотрудник</h2>
+        <button class="close" type="button" data-close aria-label="Закрыть окно">×</button>
+      </div>
+      <form id="staff-form" novalidate>
+        <label>Имя <input name="name" maxlength="60" required autofocus /></label>
+        <label>Специализация <input name="specialty" maxlength="70" required /></label>
+        <label>Описание <textarea name="description" rows="4" maxlength="400" required></textarea></label>
+        <label>Фотография <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-hint" /></label>
+        <p class="field-hint" id="photo-hint"></p>
+        <p class="form-message" id="staff-message" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="button secondary" type="button" data-close>Отмена</button>
+          <button class="button primary" type="submit">Сохранить карточку</button>
         </div>
       </form>
     </dialog>

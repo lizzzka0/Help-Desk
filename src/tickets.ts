@@ -1,3 +1,5 @@
+import { isSpecialistId } from './specialists';
+
 export const statusLabels = {
   new: 'Новое',
   'in-progress': 'В работе',
@@ -24,13 +26,15 @@ export type Status = keyof typeof statusLabels;
 export type Priority = keyof typeof priorityLabels;
 export type Category = keyof typeof categoryLabels;
 
-export type TicketField = 'title' | 'description' | 'requester' | 'priority' | 'category' | 'resolution';
+export type TicketField = 'title' | 'description' | 'requester' | 'priority' | 'category' | 'resolution' | 'specialist' | 'reply';
 export type TicketDraft = Pick<Ticket, 'title' | 'description' | 'requester' | 'priority' | 'category'>;
 
 export type TicketEvent = { readonly at: string } & (
-  | { readonly kind: 'created' }
+  | { readonly kind: 'created'; readonly specialistId?: number }
   | { readonly kind: 'status'; readonly from: Status; readonly to: Status; readonly resolution?: string }
   | { readonly kind: 'priority'; readonly from: Priority; readonly to: Priority }
+  | { readonly kind: 'assignment'; readonly from?: number; readonly to: number }
+  | { readonly kind: 'reply'; readonly author: string; readonly message: string }
 );
 
 export interface Ticket {
@@ -42,6 +46,8 @@ export interface Ticket {
   readonly category: Category;
   readonly status: Status;
   readonly createdAt: string;
+  readonly specialistId?: number;
+  readonly submittedFromPortal?: true;
   readonly history: readonly TicketEvent[];
 }
 
@@ -50,6 +56,7 @@ export const limits = {
   description: { label: 'Описание', min: 10, max: 1500 },
   requester: { label: 'Заявитель', min: 2, max: 60 },
   resolution: { label: 'Решение', min: 10, max: 1000 },
+  reply: { label: 'Ответ заявителю', min: 2, max: 1000 },
 } as const;
 
 export const transitions: Readonly<Record<Status, readonly Status[]>> = {
@@ -119,20 +126,25 @@ export class TicketRegister {
     return [...this.tickets];
   }
 
-  create(input: TicketDraft, at = new Date().toISOString()): Ticket {
+  create(input: TicketDraft & Pick<Ticket, 'specialistId' | 'submittedFromPortal'>, at = new Date().toISOString()): Ticket {
     const draft = validateDraft(input);
+    const { specialistId, submittedFromPortal } = input;
+    if ((submittedFromPortal || specialistId !== undefined) && !isSpecialistId(specialistId)) {
+      throw new TicketValidationError('specialist', 'Выберите специалиста.');
+    }
     const id = this.tickets.reduce((max, ticket) => Math.max(max, ticket.id), 0) + 1;
     if (!Number.isSafeInteger(id)) throw new Error('Исчерпаны номера обращений.');
 
     const ticket: Ticket = {
-      ...draft, id, status: 'new', createdAt: at, history: [{ kind: 'created', at }],
+      ...draft, id, status: 'new', createdAt: at, specialistId, submittedFromPortal,
+      history: [{ kind: 'created', at, specialistId }],
     };
     this.tickets.push(ticket);
     return ticket;
   }
 
   changePriority(id: number, priority: Priority, at = new Date().toISOString()): Ticket {
-    const ticket = this.find(id);
+    const ticket = this.get(id);
     if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
     if (!isPriority(priority)) throw new TicketValidationError('priority', 'Выберите приоритет.');
     if (priority === ticket.priority) return ticket;
@@ -144,7 +156,7 @@ export class TicketRegister {
   }
 
   changeStatus(id: number, status: Status, note?: unknown, at = new Date().toISOString()): Ticket {
-    const ticket = this.find(id);
+    const ticket = this.get(id);
     if (!transitions[ticket.status].includes(status)) {
       throw new Error('Этот переход для текущего статуса недоступен. Обновите страницу и проверьте обращение.');
     }
@@ -157,7 +169,27 @@ export class TicketRegister {
     });
   }
 
-  private find(id: number): Ticket {
+  assign(id: number, specialistId: number, at = new Date().toISOString()): Ticket {
+    const ticket = this.get(id);
+    if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
+    if (!isSpecialistId(specialistId)) throw new TicketValidationError('specialist', 'Выберите специалиста.');
+    if (ticket.specialistId === specialistId) return ticket;
+    return this.replace({
+      ...ticket, specialistId,
+      history: [...ticket.history, { kind: 'assignment', from: ticket.specialistId, to: specialistId, at }],
+    });
+  }
+
+  reply(id: number, input: unknown, author: string, at = new Date().toISOString()): Ticket {
+    const ticket = this.get(id);
+    if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
+    const message = validateText(input, 'reply');
+    return this.replace({
+      ...ticket, history: [...ticket.history, { kind: 'reply', author: validateText(author, 'requester'), message, at }],
+    });
+  }
+
+  get(id: number): Ticket {
     const ticket = this.tickets.find((item) => item.id === id);
     if (!ticket) throw new Error('Обращение не найдено.');
     return ticket;

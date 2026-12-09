@@ -6,6 +6,7 @@ export interface TicketFilters {
   query: string;
   status: Status | 'all';
   priority: Priority | 'all';
+  specialist?: number | 'unassigned';
   sort: 'newest' | 'oldest' | 'priority';
 }
 
@@ -15,6 +16,8 @@ export function selectTickets(tickets: readonly Ticket[], filters: TicketFilters
   return tickets.filter((ticket) => {
     if (filters.status !== 'all' && ticket.status !== filters.status) return false;
     if (filters.priority !== 'all' && ticket.priority !== filters.priority) return false;
+    if (filters.specialist === 'unassigned' && ticket.specialistId !== undefined) return false;
+    if (typeof filters.specialist === 'number' && ticket.specialistId !== filters.specialist) return false;
 
     const searchable = [ticketNumber(ticket.id), ticket.title, ticket.requester, categoryLabels[ticket.category]]
       .join(' ').toLocaleLowerCase('ru');

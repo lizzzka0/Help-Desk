@@ -1,0 +1,84 @@
+[
+  {
+    "id": 1,
+    "title": "Настроить принтер в переговорной",
+    "requester": "Полина Орлова",
+    "category": "hardware",
+    "priority": "low",
+    "description": "После переезда принтер в переговорной не виден на ноутбуках. Нужно проверить подключение и обновить настройки печати.",
+    "status": "closed",
+    "created_at": "2026-12-02T06:10:00Z",
+    "history": [
+      { "kind": "created", "at": "2026-12-02T06:10:00Z" },
+      { "kind": "status", "from": "new", "to": "in-progress", "at": "2026-12-02T08:00:00Z" },
+      { "kind": "status", "from": "in-progress", "to": "resolved", "at": "2026-12-03T07:00:00Z", "resolution": "Подключили принтер к офисной сети и успешно распечатали тестовую страницу." },
+      { "kind": "status", "from": "resolved", "to": "closed", "at": "2026-12-03T08:30:00Z" }
+    ]
+  },
+  {
+    "id": 2,
+    "title": "Обновить офисный пакет",
+    "requester": "Дмитрий Волков",
+    "category": "software",
+    "priority": "normal",
+    "description": "На рабочем компьютере не открываются документы, сохранённые в новой версии офисного пакета.",
+    "status": "resolved",
+    "created_at": "2026-12-04T08:30:00Z",
+    "history": [
+      { "kind": "created", "at": "2026-12-04T08:30:00Z" },
+      { "kind": "status", "from": "new", "to": "in-progress", "at": "2026-12-04T09:00:00Z" },
+      { "kind": "status", "from": "in-progress", "to": "resolved", "at": "2026-12-04T10:15:00Z", "resolution": "Установили обновление и проверили открытие документов." }
+    ]
+  },
+  {
+    "id": 3,
+    "title": "Ноутбук не видит второй монитор",
+    "requester": "Ирина Котова",
+    "category": "hardware",
+    "priority": "normal",
+    "description": "При подключении через док-станцию второй монитор остаётся чёрным. Напрямую через HDMI монитор работает.",
+    "status": "in-progress",
+    "created_at": "2026-12-07T05:45:00Z",
+    "history": [
+      { "kind": "created", "at": "2026-12-07T05:45:00Z" },
+      { "kind": "status", "from": "new", "to": "in-progress", "at": "2026-12-07T10:45:00Z" }
+    ]
+  },
+  {
+    "id": 4,
+    "title": "Добавить доступ к папке проекта",
+    "requester": "Анна Миронова",
+    "category": "access",
+    "priority": "normal",
+    "description": "Нужен доступ на чтение и редактирование к общей папке проекта для подготовки отчёта.",
+    "status": "new",
+    "created_at": "2026-12-07T09:20:00Z",
+    "history": [{ "kind": "created", "at": "2026-12-07T09:20:00Z" }]
+  },
+  {
+    "id": 5,
+    "title": "Не подключается корпоративный VPN",
+    "requester": "Сергей Иванов",
+    "category": "network",
+    "priority": "urgent",
+    "description": "При подключении к корпоративной сети из дома VPN-клиент выдаёт ошибку. Проблема появилась утром и затрагивает несколько сотрудников.",
+    "status": "in-progress",
+    "created_at": "2026-12-08T04:20:00Z",
+    "history": [
+      { "kind": "created", "at": "2026-12-08T04:20:00Z" },
+      { "kind": "priority", "from": "high", "to": "urgent", "at": "2026-12-08T04:35:00Z" },
+      { "kind": "status", "from": "new", "to": "in-progress", "at": "2026-12-08T04:40:00Z" }
+    ]
+  },
+  {
+    "id": 6,
+    "title": "Не открывается рабочая почта",
+    "requester": "Мария Соколова",
+    "category": "access",
+    "priority": "high",
+    "description": "После смены пароля веб-версия почты возвращает ошибку входа. С других устройств результат такой же.",
+    "status": "new",
+    "created_at": "2026-12-08T07:55:00Z",
+    "history": [{ "kind": "created", "at": "2026-12-08T07:55:00Z" }]
+  }
+]

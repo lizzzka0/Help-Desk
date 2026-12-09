@@ -2,6 +2,7 @@ import './styles.css';
 import { runAsync, type AsyncState } from './async-state';
 import { countByStatus, selectTickets, type TicketFilters } from './queries';
 import { LocalTicketSource, type TicketSource } from './source';
+import { bindThemeButtons } from './theme';
 import {
   categoryLabels, isPriority, isStatus, limits, priorityLabels, TicketRegister,
   ticketNumber, TicketValidationError, validateDraft, type Ticket,
@@ -18,7 +19,6 @@ const search = requiredElement<HTMLInputElement>('#search');
 const priorityFilter = requiredElement<HTMLSelectElement>('#filter-priority');
 const sort = requiredElement<HTMLSelectElement>('#sort');
 const statusFilters = document.querySelectorAll<HTMLButtonElement>('[data-filter-status]');
-const overview = document.querySelectorAll<HTMLElement>('.metric');
 const journalContent = requiredElement<HTMLElement>('#journal-content');
 const journalMessage = requiredElement<HTMLElement>('#journal-message');
 const count = requiredElement<HTMLElement>('#ticket-count');
@@ -45,6 +45,8 @@ const filters: TicketFilters = { query: '', status: 'all', priority: 'all', sort
 let journal: AsyncState<Ticket[]> = { status: 'idle' };
 let saving = false;
 let openTicketId: number | undefined;
+
+bindThemeButtons({ light: requiredElement('#theme-light'), dark: requiredElement('#theme-dark') });
 
 fillOptions(priorityFilter, priorityLabels);
 fillOptions(createPriority, priorityLabels);
@@ -89,9 +91,10 @@ function renderJournal(): void {
   if (journal.status !== 'success') return;
 
   const totals = countByStatus(journal.data);
-  for (const metric of overview) {
-    const value = metric.querySelector('[data-count]');
-    if (value && isStatus(metric.dataset.status)) value.textContent = String(totals[metric.dataset.status]);
+  for (const button of statusFilters) {
+    const value = button.querySelector('[data-count]');
+    const status = button.dataset.filterStatus;
+    if (value) value.textContent = String(isStatus(status) ? totals[status] : journal.data.length);
   }
 
   const visible = selectTickets(journal.data, filters);

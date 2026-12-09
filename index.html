@@ -3,23 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#172622" />
     <title>Help Desk — журнал обращений</title>
+    <script>
+      try {
+        const theme = localStorage.getItem('help-desk.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {
+        // Если хранилище недоступно, CSS использует системную тему.
+      }
+    </script>
   </head>
   <body>
     <header class="masthead">
       <div class="container masthead-content">
-        <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Help Desk</span>
-        <span class="masthead-label">Служба поддержки</span>
+        <span class="brand"><span class="brand-mark" aria-hidden="true">HD</span>Help Desk</span>
+        <div class="theme-switch" role="group" aria-label="Цветовая тема">
+          <button id="theme-light" type="button" aria-pressed="false">Светлая</button>
+          <button id="theme-dark" type="button" aria-pressed="false">Тёмная</button>
+        </div>
       </div>
     </header>
 
     <main class="container workspace">
       <div class="page-heading">
-        <div>
-          <h1>Обращения</h1>
-          <p>Регистрируйте запросы и следите за их выполнением.</p>
-        </div>
+        <h1>Обращения</h1>
         <button id="new-ticket" class="button primary" type="button" disabled>
           <span class="plus" aria-hidden="true">+</span> Новое обращение
         </button>
@@ -27,55 +34,56 @@
 
       <div id="notice" class="notice" role="status"></div>
 
-      <section class="overview" aria-label="Сводка по статусам">
-        <div class="metric" data-status="new"><span class="metric-label">Новые</span><strong data-count>—</strong></div>
-        <div class="metric" data-status="in-progress"><span class="metric-label">В работе</span><strong data-count>—</strong></div>
-        <div class="metric" data-status="resolved"><span class="metric-label">Решено</span><strong data-count>—</strong></div>
-        <div class="metric" data-status="closed"><span class="metric-label">Закрыто</span><strong data-count>—</strong></div>
-      </section>
+      <div class="workspace-grid">
+        <figure class="server-room">
+          <img src="/src/assets/server-room.webp" width="960" height="1280" alt="Человек за сетчатой дверцей серверного шкафа" />
+          <figcaption>Серверная</figcaption>
+        </figure>
 
-      <section class="journal" aria-label="Журнал обращений">
-        <div class="status-filters" role="group" aria-label="Фильтр по статусу">
-          <button type="button" data-filter-status="all" aria-label="Все обращения" aria-pressed="true">Все</button>
-          <button type="button" data-filter-status="new" aria-pressed="false">Новые</button>
-          <button type="button" data-filter-status="in-progress" aria-pressed="false">В работе</button>
-          <button type="button" data-filter-status="resolved" aria-pressed="false">Решено</button>
-          <button type="button" data-filter-status="closed" aria-pressed="false">Закрыто</button>
-        </div>
+        <section class="journal" aria-label="Журнал обращений">
+          <div class="status-filters" role="group" aria-label="Фильтр по статусу">
+            <button type="button" data-filter-status="all" aria-label="Все обращения" aria-pressed="true">Все <span data-count aria-hidden="true"></span></button>
+            <button type="button" data-filter-status="new" aria-pressed="false">Новые <span data-count aria-hidden="true"></span></button>
+            <button type="button" data-filter-status="in-progress" aria-pressed="false">В работе <span data-count aria-hidden="true"></span></button>
+            <button type="button" data-filter-status="resolved" aria-pressed="false">Решено <span data-count aria-hidden="true"></span></button>
+            <button type="button" data-filter-status="closed" aria-pressed="false">Закрыто <span data-count aria-hidden="true"></span></button>
+          </div>
 
-        <div class="toolbar" role="group" aria-label="Поиск и сортировка">
-          <label class="search">
-            <span class="sr-only">Поиск по журналу</span>
-            <input id="search" type="search" placeholder="Поиск по теме, номеру или заявителю" />
-          </label>
-          <label class="filter-control">
-            <span class="sr-only">Фильтр по приоритету</span>
-            <select id="filter-priority"><option value="all">Все приоритеты</option></select>
-          </label>
-          <label class="filter-control">
-            <span class="sr-only">Сортировка</span>
-            <select id="sort">
-              <option value="newest">Сначала новые</option>
-              <option value="oldest">Сначала старые</option>
-              <option value="priority">По приоритету</option>
-            </select>
-          </label>
-        </div>
+          <div class="toolbar" role="group" aria-label="Поиск и сортировка">
+            <label class="search">
+              <span class="sr-only">Поиск по журналу</span>
+              <input id="search" type="search" placeholder="Поиск по теме, номеру или заявителю" />
+            </label>
+            <label class="filter-control">
+              <span class="sr-only">Фильтр по приоритету</span>
+              <select id="filter-priority"><option value="all">Все приоритеты</option></select>
+            </label>
+            <label class="filter-control">
+              <span class="sr-only">Сортировка</span>
+              <select id="sort">
+                <option value="newest">Сначала новые</option>
+                <option value="oldest">Сначала старые</option>
+                <option value="priority">По приоритету</option>
+              </select>
+            </label>
+          </div>
 
-        <div id="journal-content" aria-busy="true">
-          <table id="ticket-table" aria-label="Обращения" hidden>
-            <thead>
-              <tr><th scope="col">Номер</th><th scope="col">Обращение</th><th scope="col">Статус</th><th scope="col">Приоритет</th><th scope="col">Создано</th></tr>
-            </thead>
-            <tbody id="ticket-rows"></tbody>
-          </table>
-        </div>
+          <div id="journal-content" aria-busy="true">
+            <table id="ticket-table" aria-label="Обращения" hidden>
+              <thead>
+                <tr><th scope="col">Номер</th><th scope="col">Обращение</th><th scope="col">Статус</th><th scope="col">Приоритет</th><th scope="col">Создано</th></tr>
+              </thead>
+              <tbody id="ticket-rows"></tbody>
+            </table>
+          </div>
 
-        <div id="journal-message" class="journal-message" role="status"></div>
-        <footer class="journal-footer" id="ticket-count" role="status" hidden></footer>
-      </section>
-
-      <p class="storage-note">Обращения сохраняются в этом браузере.</p>
+          <div id="journal-message" class="journal-message" role="status"></div>
+          <footer class="journal-footer">
+            <span id="ticket-count" role="status" hidden></span>
+            <span>Обращения хранятся в этом браузере</span>
+          </footer>
+        </section>
+      </div>
     </main>
 
     <dialog id="create-dialog" aria-labelledby="create-heading">

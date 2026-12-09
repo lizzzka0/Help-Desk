@@ -99,6 +99,7 @@ interface DetailActions {
   changeStatus: (form: HTMLFormElement, value: string, note: string) => void;
   assign: (form: HTMLFormElement, specialistId: number) => void;
   reply: (form: HTMLFormElement, message: string) => void;
+  remove: () => void;
 }
 
 export function renderDetails(container: HTMLElement, ticket: Ticket, specialists: readonly Specialist[], actions?: DetailActions): void {
@@ -151,6 +152,15 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, specialist
   }
   history.append(element('h3', 'История обращения'), events);
   container.append(history);
+
+  if (actions) {
+    const footer = element('div', undefined, 'detail-section');
+    const remove = element('button', 'Удалить заявку', 'button danger');
+    remove.type = 'button';
+    remove.addEventListener('click', actions.remove);
+    footer.append(remove);
+    container.append(footer);
+  }
 }
 
 function assignmentForm(ticket: Ticket, specialists: readonly Specialist[], submit: DetailActions['assign']): HTMLFormElement {

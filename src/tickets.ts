@@ -115,11 +115,17 @@ export function ticketNumber(id: number): string {
   return `HD-${String(id).padStart(3, '0')}`;
 }
 
+export function maxTicketId(tickets: readonly Ticket[]): number {
+  return tickets.reduce((max, ticket) => Math.max(max, ticket.id), 0);
+}
+
 export class TicketRegister {
   private tickets: Ticket[];
+  private lastId: number;
 
-  constructor(tickets: readonly Ticket[]) {
+  constructor(tickets: readonly Ticket[], lastId = 0) {
     this.tickets = [...tickets];
+    this.lastId = Math.max(lastId, maxTicketId(tickets));
   }
 
   list(): Ticket[] {
@@ -132,7 +138,7 @@ export class TicketRegister {
     if ((submittedFromPortal || specialistId !== undefined) && !isSpecialistId(specialistId)) {
       throw new TicketValidationError('specialist', 'Выберите специалиста.');
     }
-    const id = this.tickets.reduce((max, ticket) => Math.max(max, ticket.id), 0) + 1;
+    const id = this.lastId + 1;
     if (!Number.isSafeInteger(id)) throw new Error('Исчерпаны номера обращений.');
 
     const ticket: Ticket = {
@@ -140,6 +146,13 @@ export class TicketRegister {
       history: [{ kind: 'created', at, specialistId }],
     };
     this.tickets.push(ticket);
+    this.lastId = id;
+    return ticket;
+  }
+
+  remove(id: number): Ticket {
+    const ticket = this.get(id);
+    this.tickets = this.tickets.filter((item) => item.id !== id);
     return ticket;
   }
 

@@ -72,6 +72,9 @@ const detailNotice = requiredElement<HTMLElement>('#detail-notice');
 const detailContent = requiredElement<HTMLElement>('#detail-content');
 const staffDialog = requiredElement<HTMLDialogElement>('#staff-dialog');
 const staffForm = requiredElement<HTMLFormElement>('#staff-form');
+const deleteDialog = requiredElement<HTMLDialogElement>('#delete-dialog');
+const deleteForm = requiredElement<HTMLFormElement>('#delete-form');
+const dialogs = [createDialog, detailDialog, staffDialog, deleteDialog];
 
 const storage = {
   getItem: (key: string) => localStorage.getItem(key),
@@ -278,8 +281,8 @@ function saveTicket(form: HTMLFormElement, change: (register: TicketRegister) =>
   detailNotice.textContent = '';
   return submitForm(form, async () => {
     let changed: Ticket | undefined;
-    const tickets = await source.save((current) => {
-      const register = new TicketRegister(current);
+    const tickets = await source.save((current, lastId) => {
+      const register = new TicketRegister(current, lastId);
       changed = change(register);
       return register.list();
     });
@@ -327,6 +330,11 @@ function showDetails(ticket: Ticket): void {
         const author = specialists.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
         return register.reply(ticket.id, message, author);
       }, 'Ответ отправлен заявителю.');
+    },
+    remove: () => {
+      requiredElement('#delete-summary').textContent = `${ticketNumber(ticket.id)} · ${ticket.title}`;
+      clearFormError(deleteForm, requiredElement('#delete-message'));
+      deleteDialog.showModal();
     },
   } : undefined);
   if (!detailDialog.open) detailDialog.showModal();
@@ -435,6 +443,17 @@ staffForm.addEventListener('submit', (event) => {
   });
 });
 
+deleteForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const id = openTicketId;
+  if (page !== 'support' || id === undefined) return;
+  void saveTicket(deleteForm, (register) => register.remove(id), (ticket) => {
+    deleteDialog.close();
+    detailDialog.close();
+    notice.textContent = `Заявка ${ticketNumber(ticket.id)} удалена.`;
+  });
+});
+
 rows.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const button = event.target.closest<HTMLButtonElement>('[data-ticket]');
@@ -461,7 +480,7 @@ staffDialog.addEventListener('close', () => {
   editingSpecialist = undefined;
 });
 
-for (const dialog of [createDialog, detailDialog, staffDialog]) {
+for (const dialog of dialogs) {
   dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
   for (const button of dialog.querySelectorAll('button[data-close]')) {
     button.addEventListener('click', () => dialog.close());
@@ -471,7 +490,7 @@ for (const dialog of [createDialog, detailDialog, staffDialog]) {
 window.addEventListener('hashchange', () => {
   const next = pageFromHash();
   if (page !== next) {
-    for (const dialog of [createDialog, detailDialog, staffDialog]) dialog.close();
+    for (const dialog of [...dialogs].reverse()) dialog.close();
     selectPage(next, true);
   }
 });
@@ -489,9 +508,15 @@ window.addEventListener('storage', (event) => {
       }
       journal = { status: 'success', data: tickets };
       renderPage();
-      if (page === 'my-tickets' && detailDialog.open) {
+      if (detailDialog.open) {
         const updated = ticketsForPage().find((ticket) => ticket.id === openTicketId);
-        if (updated) renderDetails(detailContent, updated, specialists);
+        if (!updated) {
+          deleteDialog.close();
+          detailDialog.close();
+          notice.textContent = 'Открытая заявка удалена в другой вкладке.';
+        } else if (page === 'my-tickets') {
+          renderDetails(detailContent, updated, specialists);
+        }
       }
     } catch (error) {
       journal = { status: 'error', message: error instanceof Error ? error.message : 'Не удалось обновить обращения.' };

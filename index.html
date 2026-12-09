@@ -154,6 +154,19 @@
       <div id="detail-content"></div>
     </dialog>
 
+    <dialog id="delete-dialog" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-summary delete-warning">
+      <div class="dialog-heading"><h2 id="delete-title">Удалить заявку?</h2></div>
+      <form id="delete-form">
+        <p id="delete-summary" class="multiline"></p>
+        <p id="delete-warning" class="delete-warning">Заявка будет удалена вместе с ответами и историей.</p>
+        <p id="delete-message" class="form-message" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="button secondary" type="button" data-close autofocus>Отмена</button>
+          <button class="button danger" type="submit">Удалить заявку</button>
+        </div>
+      </form>
+    </dialog>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

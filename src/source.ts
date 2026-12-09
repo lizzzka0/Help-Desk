@@ -1,9 +1,14 @@
 import { parseTicketList, toDto } from './ticket-data';
-import type { Ticket } from './tickets';
+import { maxTicketId, type Ticket } from './tickets';
 
 type Operation = 'load' | 'save';
-type UpdateTickets = (current: Ticket[]) => Ticket[];
+type UpdateTickets = (current: Ticket[], lastId: number) => Ticket[];
 export const storageKey = 'help-desk.tickets.v1';
+
+interface SavedJournal {
+  tickets: Ticket[];
+  lastId: number;
+}
 
 export interface TicketSource {
   load(): Promise<Ticket[]>;
@@ -27,16 +32,17 @@ export class LocalTicketSource implements TicketSource {
 
   async save(update: UpdateTickets): Promise<Ticket[]> {
     await this.wait('save');
-    let current = this.readSaved();
+    let current = this.readJournal();
     if (current === undefined) {
       const demo = await this.loadDemoTickets();
       // Пока шла загрузка примеров, другая вкладка могла создать первую запись в хранилище.
-      current = this.readSaved() ?? demo;
+      current = this.readJournal() ?? { tickets: demo, lastId: maxTicketId(demo) };
     }
-    const updated = update(current);
+    const updated = update(current.tickets, current.lastId);
+    const lastId = Math.max(current.lastId, maxTicketId(updated));
 
     try {
-      this.storage.setItem(storageKey, JSON.stringify(updated.map(toDto)));
+      this.storage.setItem(storageKey, JSON.stringify({ tickets: updated.map(toDto), lastId }));
     } catch (error) {
       throw new Error('Браузер не смог сохранить обращения. Проверьте доступ к локальному хранилищу.', { cause: error });
     }
@@ -44,6 +50,10 @@ export class LocalTicketSource implements TicketSource {
   }
 
   readSaved(): Ticket[] | undefined {
+    return this.readJournal()?.tickets;
+  }
+
+  private readJournal(): SavedJournal | undefined {
     let saved: string | null;
     try {
       saved = this.storage.getItem(storageKey);
@@ -58,7 +68,19 @@ export class LocalTicketSource implements TicketSource {
     } catch (error) {
       throw new Error('Сохранённый журнал повреждён. Не удалось прочитать JSON.', { cause: error });
     }
-    return parseTicketList(raw);
+    // В прежних версиях журнал хранился как массив без отдельного счётчика номеров.
+    if (Array.isArray(raw)) {
+      const tickets = parseTicketList(raw);
+      return { tickets, lastId: maxTicketId(tickets) };
+    }
+    if (typeof raw !== 'object' || raw === null || !('tickets' in raw) || !('lastId' in raw)) {
+      throw new Error('Сохранённый журнал имеет неизвестный формат.');
+    }
+    const tickets = parseTicketList(raw.tickets);
+    if (typeof raw.lastId !== 'number' || !Number.isSafeInteger(raw.lastId) || raw.lastId < maxTicketId(tickets)) {
+      throw new Error('В сохранённом журнале повреждён счётчик номеров.');
+    }
+    return { tickets, lastId: raw.lastId };
   }
 
   private async loadDemoTickets(): Promise<Ticket[]> {

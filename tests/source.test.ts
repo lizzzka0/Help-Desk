@@ -75,4 +75,31 @@ describe('Асинхронный источник', () => {
     await failed;
     expect(storage.getItem(storageKey)).toBe('{invalid json');
   });
+
+  it('удаляет запись из старого журнала и не переиспользует её номер после перезагрузки', async () => {
+    const storage = memoryStorage();
+    storage.setItem(storageKey, JSON.stringify([toDto(demo)]));
+    const source = new LocalTicketSource(storage, '/demo.json');
+
+    const deleting = source.save((current, lastId) => {
+      const register = new TicketRegister(current, lastId);
+      expect(register.remove(demo.id)).toEqual(demo);
+      expect(() => register.remove(demo.id)).toThrow('Обращение не найдено');
+      return register.list();
+    });
+    await vi.runAllTimersAsync();
+    expect(await deleting).toEqual([]);
+
+    const reloaded = new LocalTicketSource(storage, '/demo.json');
+    const loading = reloaded.load();
+    await vi.runAllTimersAsync();
+    expect(await loading).toEqual([]);
+    const creating = reloaded.save((current, lastId) => {
+      const register = new TicketRegister(current, lastId);
+      register.create(demo);
+      return register.list();
+    });
+    await vi.runAllTimersAsync();
+    expect((await creating).map((ticket) => ticket.id)).toEqual([demo.id + 1]);
+  });
 });

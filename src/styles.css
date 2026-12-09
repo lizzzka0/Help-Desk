@@ -92,6 +92,7 @@ h1, h2, h3, p, dl, dd, figure { margin: 0; }
 .specialist-content h2 { font: 500 33px/1.1 Georgia, serif; overflow-wrap: anywhere; }
 .specialist-role { color: var(--accent); font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .specialist-description { flex: 1; margin-bottom: 8px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.specialist-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button {
   display: inline-flex;

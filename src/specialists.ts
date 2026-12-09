@@ -11,6 +11,13 @@ export interface Specialist {
   readonly photo: SpecialistPhoto;
 }
 
+type RemovedSpecialist = Pick<Specialist, 'id' | 'name'>;
+
+export interface SpecialistDirectoryData {
+  active: Specialist[];
+  removed: RemovedSpecialist[];
+}
+
 const demoSpecialists: readonly Specialist[] = [
   {
     id: 1, name: 'Анна', specialty: 'Доступы и учётные записи',
@@ -71,7 +78,7 @@ function validateProfile(input: Record<keyof Omit<Specialist, 'id'>, unknown>): 
   return { name, specialty, description, photo: input.photo };
 }
 
-function parseDirectory(value: unknown): Specialist[] {
+function parseActiveSpecialists(value: unknown): Specialist[] {
   if (!Array.isArray(value)) throw new Error('Некорректный список сотрудников.');
   const ids = new Set<number>();
   return value.map((item: unknown) => {
@@ -84,15 +91,37 @@ function parseDirectory(value: unknown): Specialist[] {
   });
 }
 
+function parseRemovedSpecialists(value: unknown, active: readonly Specialist[]): RemovedSpecialist[] {
+  if (!Array.isArray(value)) throw new Error('Некорректный список удалённых сотрудников.');
+  const ids = new Set(active.map(({ id }) => id));
+  return value.map((item: unknown) => {
+    if (!item || typeof item !== 'object' || !('id' in item) || !isSpecialistId(item.id) ||
+        ids.has(item.id) || !('name' in item)) {
+      throw new Error('Некорректная запись об удалённом сотруднике.');
+    }
+    ids.add(item.id);
+    return { id: item.id, name: validateSpecialistText(item.name, 'name') };
+  });
+}
+
 export class SpecialistDirectory {
   constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'>) {}
 
   list(): Specialist[] {
+    return this.read().active;
+  }
+
+  read(): SpecialistDirectoryData {
     try {
       const saved = this.storage.getItem(specialistStorageKey);
-      if (saved === null) return [...demoSpecialists];
+      if (saved === null) return { active: [...demoSpecialists], removed: [] };
       const raw: unknown = JSON.parse(saved);
-      return parseDirectory(raw);
+      if (Array.isArray(raw)) return { active: parseActiveSpecialists(raw), removed: [] };
+      if (!raw || typeof raw !== 'object' || !('active' in raw) || !('removed' in raw)) {
+        throw new Error('Неизвестный формат справочника.');
+      }
+      const active = parseActiveSpecialists(raw.active);
+      return { active, removed: parseRemovedSpecialists(raw.removed, active) };
     } catch (error) {
       throw new Error('Не удалось прочитать справочник сотрудников.', { cause: error });
     }
@@ -100,19 +129,33 @@ export class SpecialistDirectory {
 
   save(profile: Omit<Specialist, 'id'>, id?: number): Specialist[] {
     const fields = validateProfile(profile);
-    const specialists = this.list();
-    if (id !== undefined && !specialists.some((item) => item.id === id)) {
+    const { active, removed } = this.read();
+    if (id !== undefined && !active.some((item) => item.id === id)) {
       throw new Error('Карточка сотрудника больше недоступна.');
     }
-    const nextId = id ?? (specialists.reduce((max, item) => Math.max(max, item.id), 0) + 1);
+    const nextId = id ?? ([...active, ...removed].reduce((max, item) => Math.max(max, item.id), 0) + 1);
     if (!isSpecialistId(nextId)) throw new Error('Исчерпаны номера сотрудников.');
     const updated = { ...fields, id: nextId };
-    const next = id === undefined ? [...specialists, updated] : specialists.map((item) => item.id === id ? updated : item);
-    try {
-      this.storage.setItem(specialistStorageKey, JSON.stringify(next));
-    } catch (error) {
-      throw new Error('Браузер не смог сохранить карточку. Проверьте доступное место в локальном хранилище.', { cause: error });
-    }
+    const next = id === undefined ? [...active, updated] : active.map((item) => item.id === id ? updated : item);
+    this.write({ active: next, removed });
     return next;
+  }
+
+  remove(id: number): RemovedSpecialist {
+    const { active, removed } = this.read();
+    const specialist = active.find((item) => item.id === id);
+    if (!specialist) throw new Error('Карточка сотрудника больше недоступна.');
+    const entry = { id, name: specialist.name };
+    // Для отображения прежних назначений сохраняем только идентификатор и имя.
+    this.write({ active: active.filter((item) => item.id !== id), removed: [...removed, entry] });
+    return entry;
+  }
+
+  private write(data: SpecialistDirectoryData): void {
+    try {
+      this.storage.setItem(specialistStorageKey, JSON.stringify(data));
+    } catch (error) {
+      throw new Error('Браузер не смог сохранить изменения в справочнике.', { cause: error });
+    }
   }
 }

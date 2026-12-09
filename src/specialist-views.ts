@@ -22,7 +22,17 @@ export function renderSpecialists(container: HTMLElement, specialists: readonly 
     button.dataset.specialist = String(specialist.id);
     button.setAttribute('aria-label', `${isStaff ? 'Редактировать карточку' : 'Выбрать специалиста'}: ${name}`);
     button.disabled = !isStaff && !canSubmit;
-    content.append(element('p', specialty, 'specialist-role'), element('h2', name), element('p', description, 'specialist-description'), button);
+    const actions = element('div', undefined, 'specialist-actions');
+    actions.append(button);
+    if (isStaff) {
+      const remove = element('button', 'Удалить', 'button danger');
+      remove.type = 'button';
+      remove.dataset.specialist = String(specialist.id);
+      remove.dataset.remove = '';
+      remove.setAttribute('aria-label', `Удалить карточку: ${name}`);
+      actions.append(remove);
+    }
+    content.append(element('p', specialty, 'specialist-role'), element('h2', name), element('p', description, 'specialist-description'), actions);
     card.append(image, content);
     container.append(card);
   }

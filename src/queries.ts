@@ -10,13 +10,14 @@ export interface TicketFilters {
   sort: 'newest' | 'oldest' | 'priority';
 }
 
-export function selectTickets(tickets: readonly Ticket[], filters: TicketFilters): Ticket[] {
+export function selectTickets(tickets: readonly Ticket[], filters: TicketFilters, activeSpecialistIds?: ReadonlySet<number>): Ticket[] {
   const words = filters.query.trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
 
   return tickets.filter((ticket) => {
     if (filters.status !== 'all' && ticket.status !== filters.status) return false;
     if (filters.priority !== 'all' && ticket.priority !== filters.priority) return false;
-    if (filters.specialist === 'unassigned' && ticket.specialistId !== undefined) return false;
+    if (filters.specialist === 'unassigned' && ticket.specialistId !== undefined &&
+        (activeSpecialistIds?.has(ticket.specialistId) ?? true)) return false;
     if (typeof filters.specialist === 'number' && ticket.specialistId !== filters.specialist) return false;
 
     const searchable = [ticketNumber(ticket.id), ticket.title, ticket.requester, categoryLabels[ticket.category]]

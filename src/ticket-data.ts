@@ -1,4 +1,4 @@
-import { isPriority, isStatus, transitions, validateDraft, validateText, type Priority, type Status, type Ticket, type TicketEvent } from './tickets';
+import { isPriority, isStatus, requiresResolution, validateDraft, validateText, type Priority, type Status, type Ticket, type TicketEvent } from './tickets';
 import { isSpecialistId } from './specialists';
 
 type TicketDto = Omit<Ticket, 'createdAt'> & { created_at: string };
@@ -37,8 +37,8 @@ function parseEvent(value: unknown): TicketEvent {
   if (kind === 'priority' && isPriority(from) && isPriority(to) && from !== to) {
     return { kind, at, from, to };
   }
-  if (kind === 'status' && isStatus(from) && isStatus(to) && transitions[from].includes(to)) {
-    const resolution = to === 'resolved' ? validateText(value.resolution, 'resolution') : undefined;
+  if (kind === 'status' && isStatus(from) && isStatus(to) && from !== to) {
+    const resolution = requiresResolution(from, to) ? validateText(value.resolution, 'resolution') : undefined;
     return { kind, at, from, to, resolution };
   }
   throw new Error('Некорректная запись в истории.');
@@ -55,11 +55,13 @@ function checkHistory(ticket: Ticket): void {
   let specialistId = creation.specialistId;
   if (ticket.submittedFromPortal && specialistId === undefined) throw new Error('Специалист не выбран.');
   for (const event of changes) {
-    if (status === 'closed' || event.kind === 'created') throw new Error('История обращения повреждена.');
     if (event.kind === 'status') {
       if (event.from !== status) throw new Error('Нарушен порядок статусов в истории.');
       status = event.to;
-    } else if (event.kind === 'priority') {
+      continue;
+    }
+    if (status === 'closed' || event.kind === 'created') throw new Error('История обращения повреждена.');
+    if (event.kind === 'priority') {
       if (priority && event.from !== priority) throw new Error('Нарушен порядок приоритетов в истории.');
       priority = event.to;
     } else if (event.kind === 'assignment') {

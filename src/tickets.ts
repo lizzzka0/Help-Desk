@@ -59,12 +59,9 @@ export const limits = {
   reply: { label: 'Ответ заявителю', min: 2, max: 1000 },
 } as const;
 
-export const transitions: Readonly<Record<Status, readonly Status[]>> = {
-  new: ['in-progress'],
-  'in-progress': ['resolved'],
-  resolved: ['closed', 'in-progress'],
-  closed: [],
-};
+export function requiresResolution(from: Status, to: Status): boolean {
+  return to === 'resolved' || (to === 'closed' && from !== 'resolved');
+}
 
 function hasKey<T extends object>(labels: T, value: unknown): value is keyof T {
   return typeof value === 'string' && Object.hasOwn(labels, value);
@@ -158,7 +155,7 @@ export class TicketRegister {
 
   changePriority(id: number, priority: Priority, at = new Date().toISOString()): Ticket {
     const ticket = this.get(id);
-    if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
+    if (ticket.status === 'closed') throw new Error('Закрытое обращение нужно возобновить, чтобы изменить приоритет.');
     if (!isPriority(priority)) throw new TicketValidationError('priority', 'Выберите приоритет.');
     if (priority === ticket.priority) return ticket;
 
@@ -170,12 +167,10 @@ export class TicketRegister {
 
   changeStatus(id: number, status: Status, note?: unknown, at = new Date().toISOString()): Ticket {
     const ticket = this.get(id);
-    if (!transitions[ticket.status].includes(status)) {
-      throw new Error('Этот переход для текущего статуса недоступен. Обновите страницу и проверьте обращение.');
-    }
+    if (!isStatus(status)) throw new Error('Выберите статус заявки.');
+    if (status === ticket.status) return ticket;
 
-    // Статус «Решено» всегда сопровождается записью с решением в истории.
-    const resolution = status === 'resolved' ? validateText(note, 'resolution') : undefined;
+    const resolution = requiresResolution(ticket.status, status) ? validateText(note, 'resolution') : undefined;
     return this.replace({
       ...ticket, status,
       history: [...ticket.history, { kind: 'status', from: ticket.status, to: status, at, resolution }],
@@ -184,7 +179,7 @@ export class TicketRegister {
 
   assign(id: number, specialistId: number, at = new Date().toISOString()): Ticket {
     const ticket = this.get(id);
-    if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
+    if (ticket.status === 'closed') throw new Error('Закрытое обращение нужно возобновить, чтобы назначить специалиста.');
     if (!isSpecialistId(specialistId)) throw new TicketValidationError('specialist', 'Выберите специалиста.');
     if (ticket.specialistId === specialistId) return ticket;
     return this.replace({
@@ -195,7 +190,7 @@ export class TicketRegister {
 
   reply(id: number, input: unknown, author: string, at = new Date().toISOString()): Ticket {
     const ticket = this.get(id);
-    if (ticket.status === 'closed') throw new Error('Закрытое обращение доступно только для просмотра.');
+    if (ticket.status === 'closed') throw new Error('Закрытое обращение нужно возобновить, чтобы отправить ответ.');
     const message = validateText(input, 'reply');
     return this.replace({
       ...ticket, history: [...ticket.history, { kind: 'reply', author: validateText(author, 'requester'), message, at }],

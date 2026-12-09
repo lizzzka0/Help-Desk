@@ -1,5 +1,5 @@
-import { categoryLabels, limits, priorityLabels, statusLabels, ticketNumber, transitions, type Priority, type Status, type Ticket, type TicketEvent } from './tickets';
-import type { Specialist } from './specialists';
+import { categoryLabels, isStatus, limits, priorityLabels, requiresResolution, statusLabels, ticketNumber, type Priority, type Status, type Ticket, type TicketEvent } from './tickets';
+import type { Specialist, SpecialistDirectoryData } from './specialists';
 
 const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' });
 const fullDate = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
@@ -20,9 +20,12 @@ export function fillSpecialistOptions(select: HTMLSelectElement, specialists: re
   for (const { id, name, specialty } of specialists) select.add(new Option(`${name} · ${specialty}`, String(id)));
 }
 
-function specialistName(specialists: readonly Specialist[], id?: number): string {
+function specialistName(directory: SpecialistDirectoryData, id?: number): string {
   if (id === undefined) return 'Без назначения';
-  return specialists.find((item) => item.id === id)?.name ?? `Специалист ${id}`;
+  const active = directory.active.find((item) => item.id === id);
+  if (active) return active.name;
+  const removed = directory.removed.find((item) => item.id === id);
+  return removed ? `${removed.name} (карточка удалена)` : `Специалист ${id}`;
 }
 
 function badge(status: Status): HTMLElement {
@@ -44,7 +47,7 @@ function dateElement(value: string, includeTime = false): HTMLTimeElement {
   return node;
 }
 
-export function renderRows(body: HTMLTableSectionElement, tickets: readonly Ticket[], specialists: readonly Specialist[], isStaff: boolean): void {
+export function renderRows(body: HTMLTableSectionElement, tickets: readonly Ticket[], directory: SpecialistDirectoryData, isStaff: boolean): void {
   body.replaceChildren(...tickets.map((ticket) => {
     const row = element('tr');
     const number = row.insertCell();
@@ -60,7 +63,7 @@ export function renderRows(body: HTMLTableSectionElement, tickets: readonly Tick
     open.type = 'button';
     open.dataset.ticket = String(ticket.id);
     const meta = isStaff ? ticket.requester : categoryLabels[ticket.category];
-    subject.append(open, element('span', `${meta} · ${specialistName(specialists, ticket.specialistId)}`, 'ticket-meta'));
+    subject.append(open, element('span', `${meta} · ${specialistName(directory, ticket.specialistId)}`, 'ticket-meta'));
     if (!isStaff && ticket.history.some((event) => event.kind === 'reply' || (event.kind === 'status' && event.resolution))) {
       subject.append(element('span', 'Есть ответ поддержки', 'reply-indicator'));
     }
@@ -84,12 +87,12 @@ function formButton(text: string): HTMLButtonElement {
   return button;
 }
 
-function eventTitle(event: TicketEvent, specialists: readonly Specialist[]): string {
+function eventTitle(event: TicketEvent, directory: SpecialistDirectoryData): string {
   switch (event.kind) {
-    case 'created': return event.specialistId === undefined ? 'Обращение зарегистрировано' : `Заявка отправлена специалисту: ${specialistName(specialists, event.specialistId)}`;
+    case 'created': return event.specialistId === undefined ? 'Обращение зарегистрировано' : `Заявка отправлена специалисту: ${specialistName(directory, event.specialistId)}`;
     case 'status': return `Статус: ${statusLabels[event.from]} → ${statusLabels[event.to]}`;
     case 'priority': return `Приоритет: ${priorityLabels[event.from]} → ${priorityLabels[event.to]}`;
-    case 'assignment': return `Назначен специалист: ${specialistName(specialists, event.to)}`;
+    case 'assignment': return `Назначен специалист: ${specialistName(directory, event.to)}`;
     case 'reply': return `Ответ поддержки · ${event.author}`;
   }
 }
@@ -102,7 +105,7 @@ interface DetailActions {
   remove: () => void;
 }
 
-export function renderDetails(container: HTMLElement, ticket: Ticket, specialists: readonly Specialist[], actions?: DetailActions): void {
+export function renderDetails(container: HTMLElement, ticket: Ticket, directory: SpecialistDirectoryData, actions?: DetailActions): void {
   const meta = element('div', undefined, 'detail-meta');
   meta.append(badge(ticket.status), priorityMark(ticket.priority));
 
@@ -110,7 +113,7 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, specialist
   for (const [label, value] of [
     ['Заявитель', element('span', ticket.requester)],
     ['Категория', element('span', categoryLabels[ticket.category])],
-    ['Специалист', element('span', specialistName(specialists, ticket.specialistId))],
+    ['Специалист', element('span', specialistName(directory, ticket.specialistId))],
     ['Создано', dateElement(ticket.createdAt, true)],
   ] as const) {
     const property = element('div');
@@ -124,23 +127,25 @@ export function renderDetails(container: HTMLElement, ticket: Ticket, specialist
   description.append(element('h3', 'Описание'), element('p', ticket.description, 'multiline'));
   container.replaceChildren(meta, properties, description);
 
-  if (actions && ticket.status !== 'closed') {
+  if (actions) {
     const controls = element('section', undefined, 'detail-section');
-    controls.append(element('h3', 'Управление обращением'));
-    if (specialists.length > 0) controls.append(assignmentForm(ticket, specialists, actions.assign));
-    controls.append(priorityForm(ticket, actions.changePriority), statusForm(ticket, actions.changeStatus));
+    controls.append(element('h3', 'Управление обращением'), statusForm(ticket, actions.changeStatus));
     container.append(controls);
 
-    const feedback = element('section', undefined, 'detail-section');
-    feedback.append(element('h3', 'Обратная связь'), replyForm(actions.reply));
-    container.append(feedback);
+    if (ticket.status !== 'closed') {
+      if (directory.active.length > 0) controls.append(assignmentForm(ticket, directory.active, actions.assign));
+      controls.append(priorityForm(ticket, actions.changePriority));
+      const feedback = element('section', undefined, 'detail-section');
+      feedback.append(element('h3', 'Обратная связь'), replyForm(actions.reply));
+      container.append(feedback);
+    }
   }
 
   const history = element('section', undefined, 'detail-section');
   const events = element('ol', undefined, 'timeline');
   for (const event of [...ticket.history].reverse()) {
     const item = element('li');
-    item.append(element('strong', eventTitle(event, specialists)), dateElement(event.at, true));
+    item.append(element('strong', eventTitle(event, directory)), dateElement(event.at, true));
     if (event.kind === 'reply') {
       item.className = 'reply-event';
       item.append(element('p', event.message, 'multiline'));
@@ -221,9 +226,11 @@ function statusForm(ticket: Ticket, submit: DetailActions['changeStatus']): HTML
   const form = element('form', undefined, 'detail-form');
   form.noValidate = true;
   const select = element('select');
-  for (const status of transitions[ticket.status]) select.add(new Option(statusLabels[status], status));
-  const button = formButton(ticket.status === 'new' ? 'Принять в работу' : 'Сменить статус');
-  form.append(formLabel('Следующий статус', select), button);
+  fillOptions(select, statusLabels);
+  select.value = ticket.status;
+  const button = formButton('Сохранить статус');
+  button.disabled = true;
+  form.append(formLabel('Статус заявки', select), button);
 
   const resolution = element('textarea');
   resolution.name = 'resolution';
@@ -232,11 +239,20 @@ function statusForm(ticket: Ticket, submit: DetailActions['changeStatus']): HTML
   resolution.placeholder = `Опишите выполненные действия, минимум ${limits.resolution.min} символов`;
   const resolutionField = formLabel('Решение', resolution);
   resolutionField.className = 'full-width';
-  resolutionField.hidden = select.value !== 'resolved';
-  form.append(resolutionField, formMessage('status-message'));
+  resolutionField.hidden = true;
+  const message = formMessage('status-message');
+  form.append(resolutionField, message);
+  select.addEventListener('change', () => {
+    const next = select.value;
+    button.disabled = next === ticket.status;
+    resolutionField.hidden = button.disabled || !isStatus(next) || !requiresResolution(ticket.status, next);
+    message.textContent = '';
+    resolution.removeAttribute('aria-invalid');
+    resolution.removeAttribute('aria-describedby');
+  });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    submit(form, select.value, resolution.value);
+    if (select.value !== ticket.status) submit(form, select.value, resolution.value);
   });
   return form;
 }

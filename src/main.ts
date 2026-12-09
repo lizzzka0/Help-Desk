@@ -5,7 +5,7 @@ import { LocalTicketSource, storageKey } from './source';
 import { preparePhoto, renderSpecialists } from './specialist-views';
 import {
   isSpecialistId, SpecialistDirectory, SpecialistValidationError, specialistStorageKey,
-  validateSpecialistText, type Specialist,
+  validateSpecialistText, type Specialist, type SpecialistDirectoryData,
 } from './specialists';
 import { bindThemeButtons } from './theme';
 import {
@@ -28,6 +28,7 @@ const pageTitles = {
 } as const;
 
 type Page = keyof typeof pageTitles;
+type Removal = { kind: 'ticket' | 'specialist'; id: number };
 
 function pageFromHash(): Page {
   const name = location.hash.slice(1);
@@ -88,11 +89,12 @@ const directory = new SpecialistDirectory(storage);
 const filters: TicketFilters = { query: '', status: 'all', priority: 'all', sort: 'newest' };
 let page: Page = pageFromHash();
 let journal: AsyncState<Ticket[]> = { status: 'idle' };
-let specialists: Specialist[] = [];
+let staffData: SpecialistDirectoryData = { active: [], removed: [] };
 let saving = false;
 let openTicketId: number | undefined;
 let ticketTrigger: HTMLButtonElement | undefined;
 let editingSpecialist: Specialist | undefined;
+let pendingRemoval: Removal | undefined;
 
 bindThemeButtons({ light: requiredElement('#theme-light'), dark: requiredElement('#theme-dark') });
 fillOptions(priorityFilter, priorityLabels);
@@ -138,15 +140,15 @@ function selectPage(next: Page, focusHeading = false): void {
 
 function readDirectory(): void {
   try {
-    specialists = directory.list();
+    staffData = directory.read();
     directoryMessage.textContent = '';
   } catch (error) {
-    specialists = [];
+    staffData = { active: [], removed: [] };
     directoryMessage.textContent = error instanceof Error ? error.message : 'Не удалось загрузить сотрудников.';
   }
   newSpecialist.disabled = Boolean(directoryMessage.textContent);
   const currentFilter = assigneeFilter.value;
-  fillSpecialistOptions(assigneeFilter, specialists, 2);
+  fillSpecialistOptions(assigneeFilter, staffData.active, 2);
   assigneeFilter.value = currentFilter;
   if (!assigneeFilter.value) {
     assigneeFilter.value = 'all';
@@ -155,7 +157,7 @@ function readDirectory(): void {
 }
 
 function renderPage(): void {
-  const canSubmit = journal.status === 'success' && specialists.length > 0;
+  const canSubmit = journal.status === 'success' && staffData.active.length > 0;
   newTicket.disabled = !canSubmit;
   loadFeedback.replaceChildren();
   if (!journalPanel.hidden && journal.status === 'loading') {
@@ -168,8 +170,14 @@ function renderPage(): void {
     loadFeedback.append(element('p', journal.message), retry);
   }
 
-  if (directoryPanel.hidden) renderJournal();
-  else renderSpecialists(specialistCards, specialists, page === 'staff', canSubmit);
+  if (directoryPanel.hidden) {
+    renderJournal();
+  } else {
+    renderSpecialists(specialistCards, staffData.active, page === 'staff', canSubmit);
+    if (staffData.active.length === 0 && !directoryMessage.textContent) {
+      specialistCards.append(element('p', 'В каталоге пока нет специалистов.'));
+    }
+  }
 }
 
 function ticketsForPage(): Ticket[] {
@@ -193,8 +201,8 @@ function renderJournal(): void {
   }
   if (journal.status !== 'success') return;
 
-  const visible = selectTickets(tickets, filters);
-  renderRows(rows, visible, specialists, page === 'support');
+  const visible = selectTickets(tickets, filters, new Set(staffData.active.map(({ id }) => id)));
+  renderRows(rows, visible, staffData, page === 'support');
   if (visible.length > 0) {
     table.hidden = false;
   } else if (tickets.length > 0) {
@@ -300,6 +308,19 @@ function requireSpecialist(id: number): void {
   }
 }
 
+function confirmRemoval(target: Removal, summary: string): void {
+  pendingRemoval = target;
+  const isTicket = target.kind === 'ticket';
+  requiredElement('#delete-title').textContent = isTicket ? 'Удалить заявку?' : 'Удалить карточку специалиста?';
+  requiredElement('#delete-summary').textContent = summary;
+  requiredElement('#delete-warning').textContent = isTicket
+    ? 'Заявка будет удалена вместе с ответами и историей.'
+    : 'Карточка исчезнет из каталога. Уже назначенные заявки и их история сохранятся.';
+  requiredElement('#delete-confirm').textContent = isTicket ? 'Удалить заявку' : 'Удалить карточку';
+  clearFormError(deleteForm, requiredElement('#delete-message'));
+  deleteDialog.showModal();
+}
+
 function showDetails(ticket: Ticket): void {
   openTicketId = ticket.id;
   detailNumber.textContent = ticketNumber(ticket.id);
@@ -311,12 +332,17 @@ function showDetails(ticket: Ticket): void {
       detailNotice.textContent = feedback;
     });
   }
-  renderDetails(detailContent, ticket, specialists, page === 'support' ? {
+  renderDetails(detailContent, ticket, staffData, page === 'support' ? {
     changePriority: (form, priority) => {
       if (isPriority(priority)) update(form, (register) => register.changePriority(ticket.id, priority), 'Приоритет сохранён.');
     },
     changeStatus: (form, status, note) => {
-      if (isStatus(status)) update(form, (register) => register.changeStatus(ticket.id, status, note), 'Статус обновлён.');
+      if (isStatus(status)) update(form, (register) => {
+        if (register.get(ticket.id).status !== ticket.status) {
+          throw new Error('Статус изменился в другой вкладке. Закройте и снова откройте заявку.');
+        }
+        return register.changeStatus(ticket.id, status, note);
+      }, 'Статус обновлён.');
     },
     assign: (form, specialistId) => {
       update(form, (register) => {
@@ -327,26 +353,22 @@ function showDetails(ticket: Ticket): void {
     reply: (form, message) => {
       update(form, (register) => {
         const active = register.get(ticket.id);
-        const author = specialists.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
+        const author = staffData.active.find((person) => person.id === active.specialistId)?.name ?? 'Служба поддержки';
         return register.reply(ticket.id, message, author);
       }, 'Ответ отправлен заявителю.');
     },
-    remove: () => {
-      requiredElement('#delete-summary').textContent = `${ticketNumber(ticket.id)} · ${ticket.title}`;
-      clearFormError(deleteForm, requiredElement('#delete-message'));
-      deleteDialog.showModal();
-    },
+    remove: () => confirmRemoval({ kind: 'ticket', id: ticket.id }, `${ticketNumber(ticket.id)} · ${ticket.title}`),
   } : undefined);
   if (!detailDialog.open) detailDialog.showModal();
   detailTitle.focus();
 }
 
 function openCreate(trigger: HTMLButtonElement, specialistId?: number): void {
-  if (journal.status !== 'success' || specialists.length === 0) return;
+  if (journal.status !== 'success' || staffData.active.length === 0) return;
   ticketTrigger = trigger;
   createForm.reset();
   createPriority.value = 'normal';
-  fillSpecialistOptions(createSpecialist, specialists);
+  fillSpecialistOptions(createSpecialist, staffData.active);
   createSpecialist.value = specialistId === undefined ? '' : String(specialistId);
   clearFormError(createForm, requiredElement('#create-message'));
   notice.textContent = '';
@@ -393,9 +415,11 @@ specialistCards.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const button = event.target.closest<HTMLButtonElement>('[data-specialist]');
   if (!button) return;
-  const specialist = specialists.find((person) => person.id === Number(button.dataset.specialist));
+  const specialist = staffData.active.find((person) => person.id === Number(button.dataset.specialist));
   if (!specialist) return;
-  if (page === 'staff') openStaffForm(specialist);
+  if (page === 'staff' && button.hasAttribute('data-remove')) {
+    confirmRemoval({ kind: 'specialist', id: specialist.id }, specialist.name);
+  } else if (page === 'staff') openStaffForm(specialist);
   else if (page === 'specialists') openCreate(button, specialist.id);
 });
 
@@ -411,7 +435,10 @@ createForm.addEventListener('submit', (event) => {
       title: data.get('title'), requester: data.get('requester'), description: data.get('description'),
       category: data.get('category'), priority: data.get('priority'),
     });
-    void saveTicket(createForm, (register) => register.create({ ...draft, specialistId, submittedFromPortal: true }), (ticket) => {
+    void saveTicket(createForm, (register) => {
+      requireSpecialist(specialistId);
+      return register.create({ ...draft, specialistId, submittedFromPortal: true });
+    }, (ticket) => {
       createDialog.close();
       if (page !== 'my-tickets') location.hash = 'my-tickets';
       selectPage('my-tickets', true);
@@ -445,14 +472,26 @@ staffForm.addEventListener('submit', (event) => {
 
 deleteForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  const id = openTicketId;
-  if (page !== 'support' || id === undefined) return;
-  void saveTicket(deleteForm, (register) => register.remove(id), (ticket) => {
-    deleteDialog.close();
-    detailDialog.close();
-    notice.textContent = `Заявка ${ticketNumber(ticket.id)} удалена.`;
-  });
+  const removal = pendingRemoval;
+  if (!removal) return;
+  if (removal.kind === 'ticket' && page === 'support') {
+    void saveTicket(deleteForm, (register) => register.remove(removal.id), (ticket) => {
+      deleteDialog.close();
+      detailDialog.close();
+      notice.textContent = `Заявка ${ticketNumber(ticket.id)} удалена.`;
+    });
+  } else if (removal.kind === 'specialist' && page === 'staff') {
+    void submitForm(deleteForm, async () => directory.remove(removal.id), ({ name }) => {
+      deleteDialog.close();
+      readDirectory();
+      renderPage();
+      newSpecialist.focus();
+      notice.textContent = `Карточка специалиста «${name}» удалена.`;
+    });
+  }
 });
+
+deleteDialog.addEventListener('close', () => { if (!deleteDialog.open) pendingRemoval = undefined; });
 
 rows.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
@@ -498,6 +537,10 @@ window.addEventListener('storage', (event) => {
   if (event.key === specialistStorageKey) {
     readDirectory();
     renderPage();
+    if (page === 'my-tickets' && detailDialog.open) {
+      const ticket = ticketsForPage().find(({ id }) => id === openTicketId);
+      if (ticket) renderDetails(detailContent, ticket, staffData);
+    }
   }
   if (event.key === storageKey && journal.status === 'success') {
     try {
@@ -515,7 +558,7 @@ window.addEventListener('storage', (event) => {
           detailDialog.close();
           notice.textContent = 'Открытая заявка удалена в другой вкладке.';
         } else if (page === 'my-tickets') {
-          renderDetails(detailContent, updated, specialists);
+          renderDetails(detailContent, updated, staffData);
         }
       }
     } catch (error) {

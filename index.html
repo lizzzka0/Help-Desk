@@ -83,7 +83,7 @@
             </label>
             <label id="assignee-filter-group" class="filter-control" hidden>
               <span class="sr-only">Фильтр по специалисту</span>
-              <select id="filter-assignee"><option value="all">Все специалисты</option><option value="unassigned">Без назначения</option></select>
+              <select id="filter-assignee"><option value="all">Все специалисты</option><option value="unassigned">Без активного специалиста</option></select>
             </label>
           </div>
 
@@ -162,7 +162,7 @@
         <p id="delete-message" class="form-message" role="alert"></p>
         <div class="dialog-actions">
           <button class="button secondary" type="button" data-close autofocus>Отмена</button>
-          <button class="button danger" type="submit">Удалить заявку</button>
+          <button class="button danger" id="delete-confirm" type="submit">Удалить заявку</button>
         </div>
       </form>
     </dialog>

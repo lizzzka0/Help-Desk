@@ -29,7 +29,7 @@ describe('Журнал обращений', () => {
   it('разрешает закрытие только после решения и блокирует правки после закрытия', () => {
     const register = new TicketRegister([]);
     const { id } = register.create(draft, date);
-    expect(() => register.changeStatus(id, 'closed')).toThrow('переход');
+    expect(() => register.changeStatus(id, 'closed')).toThrow(TicketValidationError);
     register.changePriority(id, 'urgent', date);
     register.changeStatus(id, 'in-progress', undefined, date);
     expect(() => register.changeStatus(id, 'resolved', ' коротко ')).toThrow(TicketValidationError);
@@ -41,7 +41,7 @@ describe('Журнал обращений', () => {
     expect(closed.history).toHaveLength(5);
     expect(closed.history[3]).toMatchObject({ kind: 'status', resolution: 'Заменили кабель HDMI.' });
     expect(() => register.changePriority(id, 'low')).toThrow('Закрытое обращение');
-    expect(() => register.changeStatus(id, 'in-progress')).toThrow('переход');
+    expect(register.changeStatus(id, 'in-progress').status).toBe('in-progress');
   });
 
   it('после возврата в работу требует новое решение', () => {
@@ -52,8 +52,23 @@ describe('Журнал обращений', () => {
     register.changeStatus(id, 'in-progress');
 
     expect(() => register.changeStatus(id, 'resolved')).toThrow(TicketValidationError);
-    expect(() => register.changeStatus(id, 'closed')).toThrow('переход');
+    expect(() => register.changeStatus(id, 'closed')).toThrow(TicketValidationError);
     expect(register.list()[0].history).toHaveLength(4);
+  });
+
+  it('сохраняет выбранный вручную статус и требует решение при прямом закрытии', () => {
+    const register = new TicketRegister([]);
+    const { id } = register.create(draft, date);
+    const closed = register.changeStatus(id, 'closed', 'Обновили настройки проектора.', date);
+    expect(closed.history[1]).toMatchObject({ kind: 'status', from: 'new', to: 'closed', resolution: 'Обновили настройки проектора.' });
+    const closing = { ...closed.history[1], resolution: undefined };
+    expect(() => parseTicketList([{ ...toDto(closed), history: [closed.history[0], closing] }])).toThrow('запись 1');
+    const reopened = register.changeStatus(id, 'new', undefined, date);
+    expect(reopened.status).toBe('new');
+    expect(register.changeStatus(id, 'new')).toBe(reopened);
+    expect(() => register.changeStatus(id, 'closed')).toThrow(TicketValidationError);
+    const resolved = register.changeStatus(id, 'resolved', 'Повторно проверили подключение.', date);
+    expect(parseTicketList([toDto(resolved)])).toEqual([resolved]);
   });
 
   it('записывает выбор специалиста, переназначение и ответ в историю портальной заявки', () => {
@@ -75,6 +90,8 @@ describe('Журнал обращений', () => {
     const filters = { query: '', status: 'all', priority: 'all', sort: 'newest' } as const;
     expect(selectTickets([replied], { ...filters, specialist: 1 })).toEqual([]);
     expect(selectTickets([replied], { ...filters, specialist: 2 })).toEqual([replied]);
+    expect(selectTickets([replied], { ...filters, specialist: 'unassigned' }, new Set([1]))).toEqual([replied]);
+    expect(selectTickets([replied], { ...filters, specialist: 'unassigned' }, new Set([1, 2]))).toEqual([]);
   });
 
   it('читает старую запись без специалиста и позволяет назначить её в очереди', () => {

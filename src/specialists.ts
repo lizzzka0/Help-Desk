@@ -20,17 +20,17 @@ export interface SpecialistDirectoryData {
 
 const demoSpecialists: readonly Specialist[] = [
   {
-    id: 1, name: 'Анна', specialty: 'Доступы и учётные записи',
+    id: 1, name: 'Елизавета', specialty: 'Доступы и учётные записи',
     description: 'Помогает восстановить доступ к почте и рабочим сервисам, настроить учётную запись и права на общие папки.',
     photo: { kind: 'preset', key: 'access' },
   },
   {
-    id: 2, name: 'Михаил', specialty: 'Сеть и VPN',
+    id: 2, name: 'Владислав', specialty: 'Сеть и VPN',
     description: 'Разбирается с подключением к локальной сети, Wi-Fi и VPN. Поможет выяснить, где теряется соединение.',
     photo: { kind: 'preset', key: 'network' },
   },
   {
-    id: 3, name: 'Даниил', specialty: 'Рабочие места и техника',
+    id: 3, name: 'Данил', specialty: 'Рабочие места и техника',
     description: 'Настраивает компьютеры, мониторы и принтеры. Поможет с установкой программ и диагностикой оборудования.',
     photo: { kind: 'preset', key: 'hardware' },
   },

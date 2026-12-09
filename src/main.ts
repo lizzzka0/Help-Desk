@@ -2,6 +2,8 @@ import './styles.css';
 import { runAsync, type AsyncState } from './async-state';
 import { countBySpecialist, countByStatus, selectTickets, type TicketFilters } from './queries';
 import { LocalTicketSource, storageKey } from './source';
+import { getTicketStatistics } from './queries';
+import { renderStatistics } from './statistics-view';
 import { preparePhoto, renderSpecialists } from './specialist-views';
 import {
   isSpecialistId, SpecialistDirectory, SpecialistValidationError, specialistStorageKey,
@@ -12,7 +14,7 @@ import {
   categoryLabels, isPriority, isStatus, limits, priorityLabels, TicketRegister,
   ticketNumber, TicketValidationError, validateDraft, type Ticket,
 } from './tickets';
-import { element, fillOptions, fillSpecialistOptions, refreshDetails, renderDetails, renderRows } from './views';
+import { element, fillOptions, fillSpecialistOptions, refreshDetails, rebuildDetailsPreservingDrafts, renderDetails, renderRows } from './views';
 
 function requiredElement<T extends Element>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -48,6 +50,13 @@ const directoryMessage = requiredElement<HTMLElement>('#directory-message');
 const specialistCards = requiredElement<HTMLElement>('#specialist-cards');
 const journalPanel = requiredElement<HTMLElement>('#journal-panel');
 const journalContent = requiredElement<HTMLElement>('#journal-content');
+const statisticsPanel = element(
+  'section',
+  undefined,
+  'ticket-statistics'
+);
+statisticsPanel.hidden = true;
+journalContent.prepend(statisticsPanel);
 const journalMessage = requiredElement<HTMLElement>('#journal-message');
 const loadFeedback = requiredElement<HTMLElement>('#load-feedback');
 const count = requiredElement<HTMLElement>('#ticket-count');
@@ -91,6 +100,9 @@ let page: Page = pageFromHash();
 let journal: AsyncState<Ticket[]> = { status: 'idle' };
 let staffData: SpecialistDirectoryData = { active: [], removed: [] };
 let saving = false;
+let pendingTicketSync = false;
+let pendingDirectorySync = false;
+let displayedTicket: Ticket | undefined;
 let openTicketId: number | undefined;
 let ticketTrigger: HTMLButtonElement | undefined;
 let editingSpecialist: Specialist | undefined;
@@ -172,6 +184,21 @@ function renderPage(): void {
 
   if (directoryPanel.hidden) {
     renderJournal();
+    statisticsPanel.hidden =
+  page !== 'support' || journal.status !== 'success';
+
+if (page === 'support' && journal.status === 'success') {
+  const activeSpecialistIds = new Set(
+    staffData.active.map((specialist) => specialist.id)
+  );
+
+  const statistics = getTicketStatistics(
+    journal.data,
+    activeSpecialistIds
+  );
+
+  renderStatistics(statisticsPanel, statistics);
+}
   } else {
     const workload = journal.status === 'success' ? countBySpecialist(journal.data) : undefined;
     renderSpecialists(specialistCards, staffData.active, page === 'staff', workload);
@@ -230,6 +257,7 @@ function loadJournal(): Promise<void> {
   return runAsync(() => source.load(), (state) => {
     journal = state;
     renderPage();
+    if (state.status === 'success') syncOpenDetails();
   });
 }
 
@@ -279,10 +307,19 @@ async function submitForm<T>(form: HTMLFormElement, operation: () => Promise<T>,
     form.removeAttribute('aria-busy');
   }
 
-  if ('value' in result) onSuccess(result.value);
-  else {
-    submit?.focus();
-    reportFormError(form, message, result.error);
+  try {
+    if ('value' in result) onSuccess(result.value);
+    else {
+      submit?.focus();
+      reportFormError(form, message, result.error);
+    }
+  } finally {
+    // Не перестраиваем форму, пока её данные сохраняются.
+    flushStorageSync();
+    if ('error' in result && !form.isConnected && detailDialog.open) {
+      detailNotice.textContent = result.error instanceof Error
+        ? result.error.message : 'Не удалось сохранить изменения.';
+    }
   }
 }
 
@@ -324,13 +361,20 @@ function confirmRemoval(target: Removal, summary: string): void {
 
 function showDetails(ticket: Ticket, focusHeading = true): void {
   openTicketId = ticket.id;
+  displayedTicket = ticket;
   detailNumber.textContent = ticketNumber(ticket.id);
   detailTitle.textContent = ticket.title;
   const isStaff = page === 'support';
   function update(form: HTMLFormElement, change: (register: TicketRegister) => Ticket, feedback: string, returnToReply = false): void {
     void saveTicket(form, change, (updated) => {
       if (!detailDialog.open) return;
-      showDetails(updated, !returnToReply);
+      const clearField = returnToReply
+        ? 'reply'
+        : form.querySelector('textarea[name="resolution"]') ? 'resolution' : undefined;
+      rebuildDetailsPreservingDrafts(
+        detailContent, ticket, updated,
+        () => showDetails(updated, false), clearField,
+      );
       if (returnToReply) detailContent.querySelector<HTMLTextAreaElement>('textarea[name="reply"]')?.focus({ preventScroll: true });
       detailNotice.textContent = feedback;
     });
@@ -352,7 +396,7 @@ function showDetails(ticket: Ticket, focusHeading = true): void {
     changeStatus: (form, status, note) => {
       if (isStatus(status)) update(form, (register) => {
         if (register.get(ticket.id).status !== ticket.status) {
-          throw new Error('Статус изменился в другой вкладке. Закройте и снова откройте заявку.');
+          throw new Error('Статус изменился в другой вкладке. Проверьте актуальное состояние и повторите действие.');
         }
         return register.changeStatus(ticket.id, status, note);
       }, 'Статус обновлён.');
@@ -513,6 +557,7 @@ detailDialog.addEventListener('close', () => {
   const trigger = rows.querySelector<HTMLButtonElement>(`[data-ticket="${openTicketId}"]`);
   (trigger ?? search).focus();
   openTicketId = undefined;
+  displayedTicket = undefined;
 });
 createDialog.addEventListener('close', () => {
   if (ticketTrigger?.getClientRects().length) ticketTrigger.focus();
@@ -539,38 +584,81 @@ window.addEventListener('hashchange', () => {
     selectPage(next, true);
   }
 });
-window.addEventListener('storage', (event) => {
-  if (event.key === specialistStorageKey) {
-    readDirectory();
-    renderPage();
-    if (detailDialog.open) {
-      const ticket = ticketsForPage().find(({ id }) => id === openTicketId);
-      if (ticket) refreshDetails(detailContent, ticket, staffData, page === 'my-tickets');
-    }
+// Обновляем открытую карточку по актуальному журналу.
+function syncOpenDetails(directoryChanged = false): void {
+  if (!detailDialog.open || journal.status !== 'success') return;
+
+  const updated = ticketsForPage().find(({ id }) => id === openTicketId);
+  if (!updated) {
+    if (deleteDialog.open) deleteDialog.close();
+    detailDialog.close();
+    notice.textContent = 'Открытая заявка больше недоступна.';
+    return;
   }
-  if (event.key === storageKey && journal.status === 'success') {
+
+  const previous = displayedTicket;
+  if (!previous || previous.id !== updated.id) {
+    showDetails(updated, false);
+    return;
+  }
+
+  refreshDetails(
+    detailContent, updated, staffData, page === 'my-tickets',
+    previous, () => showDetails(updated, false), directoryChanged,
+  );
+  displayedTicket = updated;
+}
+
+// Читаем свежие данные, а не полагаемся на старое значение из события storage.
+function syncFromStorage(ticketChanged: boolean, directoryChanged: boolean): void {
+  if (saving) {
+    pendingTicketSync ||= ticketChanged;
+    pendingDirectorySync ||= directoryChanged;
+    return;
+  }
+
+  if (directoryChanged) readDirectory();
+
+  if (ticketChanged && journal.status === 'success') {
     try {
       const tickets = source.readSaved();
       if (tickets === undefined) {
+        renderPage();
+        syncOpenDetails(directoryChanged);
         void loadJournal();
         return;
       }
       journal = { status: 'success', data: tickets };
-      renderPage();
-      if (detailDialog.open) {
-        const updated = ticketsForPage().find((ticket) => ticket.id === openTicketId);
-        if (!updated) {
-          deleteDialog.close();
-          detailDialog.close();
-          notice.textContent = 'Открытая заявка удалена в другой вкладке.';
-        } else {
-          refreshDetails(detailContent, updated, staffData, page === 'my-tickets');
-        }
-      }
     } catch (error) {
-      journal = { status: 'error', message: error instanceof Error ? error.message : 'Не удалось обновить обращения.' };
-      renderPage();
+      journal = {
+        status: 'error',
+        message: error instanceof Error ? error.message : 'Не удалось обновить обращения.',
+      };
+      if (deleteDialog.open) deleteDialog.close();
+      if (detailDialog.open) detailDialog.close();
     }
+  }
+
+  renderPage();
+  syncOpenDetails(directoryChanged);
+}
+
+function flushStorageSync(): void {
+  const ticketChanged = pendingTicketSync;
+  const directoryChanged = pendingDirectorySync;
+  pendingTicketSync = false;
+  pendingDirectorySync = false;
+
+  if (ticketChanged || directoryChanged) {
+    syncFromStorage(ticketChanged, directoryChanged);
+  }
+}
+
+window.addEventListener('storage', (event) => {
+  const ticketChanged = event.key === storageKey || event.key === null;
+  const directoryChanged = event.key === specialistStorageKey || event.key === null;
+  if (ticketChanged || directoryChanged) {
+    syncFromStorage(ticketChanged, directoryChanged);
   }
 });
 

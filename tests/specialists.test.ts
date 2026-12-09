@@ -33,9 +33,9 @@ it('удаляет карточку старого формата и сохра�
   const original = new SpecialistDirectory(storage);
   const demo = original.list();
   storage.setItem(specialistStorageKey, JSON.stringify(demo));
-  expect(original.remove(3)).toEqual({ id: 3, name: 'Даниил' });
+  expect(original.remove(3)).toEqual({ id: 3, name: 'Данил' });
   const reloaded = new SpecialistDirectory(storage);
-  expect(reloaded.read()).toEqual({ active: demo.slice(0, 2), removed: [{ id: 3, name: 'Даниил' }] });
+  expect(reloaded.read()).toEqual({ active: demo.slice(0, 2), removed: [{ id: 3, name: 'Данил' }] });
   expect(() => reloaded.remove(3)).toThrow('Карточка сотрудника больше недоступна');
   expect(reloaded.save(profile).map(({ id }) => id)).toEqual([1, 2, 4]);
 });
